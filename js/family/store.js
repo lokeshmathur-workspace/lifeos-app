@@ -30,6 +30,7 @@ export const FILES = {
 export class FamilyStore {
   constructor(cfg, onFlash) {
     this.repo = familyRepo(cfg);
+    this._queue = Promise.resolve();
     this.gh = new GitHubStore({ token: cfg.token, repo: this.repo, branch: "main" });
     this.navyaGh = new GitHubStore({ token: cfg.token, repo: (() => { try { return localStorage.getItem("navya.repo") || DEFAULT_NAVYA_REPO; } catch { return DEFAULT_NAVYA_REPO; } })(), branch: "main" });
     // Lokesh's Learning library (Claude repo), read-only, for picking what to share in Growth.
@@ -116,7 +117,14 @@ export class FamilyStore {
   }
 
   // Read-modify-write with one retry from a fresh read. mutate(doc) returns the new doc.
-  async update(path, dflt, mutate, message) {
+  // Writes go one at a time, so quick adds (Enter, Enter) don't trip over each other's sha.
+  update(path, dflt, mutate, message) {
+    const run = this._queue.then(() => this._update(path, dflt, mutate, message));
+    this._queue = run.catch(() => {});
+    return run;
+  }
+
+  async _update(path, dflt, mutate, message) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const cur = attempt === 0 && this._cached(path) ? this._cached(path) : await this._get(path, dflt);
       const doc = mutate(structuredClone(cur.doc));

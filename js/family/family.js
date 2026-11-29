@@ -67,6 +67,8 @@ const withSnapshot = (wk) => (r) => { const D = data(), C = computeFamily(D, tod
 
 function draw() {
   const F = ctx.S.fam;
+  if (F.ktDraft) readKidTalk();
+  stash();
   if (ctx.S.famShare) startShareFromLearning(ctx.S.famShare);
   const D = data(), C = computeFamily(D, todayISO());
   const past = (D, C) => pastView(D, C, F);
@@ -83,6 +85,7 @@ function draw() {
   </div>`;
   wire(main.firstElementChild, D, C);
   if (F.tab === "money") wireRetire(main);
+  unstash(main);
 }
 
 /* ── shared bits ─────────────────────────────────────────── */
@@ -133,7 +136,7 @@ function hq(D, C) {
 }
 
 function runLine(run) {
-  return `<p class="sub fam-run">${run.kind === "finance" ? "Syncing from Monarch" : "Drafting this week's read"}… usually 2–4 minutes. ${run.url ? `<a href="${esc(run.url)}" target="_blank" rel="noopener">View run</a> · ` : ""}<button class="fm-link" data-act="reload">Check now</button></p>`;
+  return `<p class="sub fam-run">${run.kind === "finance" ? "Syncing from Monarch" : run.kind === "kids" ? "Your coach is drafting how to say it" : "Drafting this week's read"}… usually 2–4 minutes. ${run.url ? `<a href="${esc(run.url)}" target="_blank" rel="noopener">View run</a> · ` : ""}<button class="fm-link" data-act="reload">Check now</button></p>`;
 }
 
 // Notes on the week's read: a review written together (either can edit), notes during the week
@@ -390,19 +393,21 @@ function usFocus(D, C, R, me, other) {
 function walkSteps(D, C) {
   const M = meetDates(D, C.today), named = C.kids.filter((k) => !k.unnamed);
   const ready = growthItems(D).filter((g) => g.status === "open" && ["lokesh", "archana"].every((p) => (g.reflections || []).some((r) => r.by === p)));
-  return [["thanks", "Thank-yous", "Say them out loud."], ...named.map((k) => [`kid:${k.id}`, k.name, `Wins first, then one thing to work on with ${k.name}.`]),
+  return [["thanks", "Thank-yous", "Say them out loud, then jot them down."],
+    named.length && ["kids", "The kids", named.length > 1 ? "Wins for both, then one thing each to work on." : `Wins first, then one thing to work on with ${named[0].name}.`],
     (ready.length || expsDue(D, M).length) && ["growth", "Growth", "An idea you've both reflected on, and any experiment to check."],
-    ["plan", "Plan the week", "Family time, a date, the kids' appointments. Then put them on the Outlook calendar."],
+    ["plan", "Plan the week", "Tap a day to add. Then add the week to Outlook."],
     ["one", "One thing", "Last, on purpose. One talks, the other listens and says back what they heard."],
     ["wrap", "Wrap up", "What you agreed. It's saved with this week's notes."]].filter(Boolean);
 }
 const readyIdeas = (D) => growthItems(D).filter((g) => g.status === "open" && ["lokesh", "archana"].every((p) => (g.reflections || []).some((r) => r.by === p)));
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 function gtCard(D, C) {
   const M = meetDates(D, C.today), R = D.rel || {}, steps = walkSteps(D, C), g = (R.growing || {})[M.next] || {};
   const thanks = (R.appreciation || []).filter((a) => a.date > M.last).length, acts = C.home.upcoming.filter((a) => a.date <= addDays(M.next, 7)).length;
   const waiting = { thanks: thanks ? `${thanks} written` : "none written yet",
-    ...Object.fromEntries(C.kids.filter((k) => !k.unnamed).map((k) => { const w = kidWeek(D, C, k); return [`kid:${k.id}`, `${w.glows.length} glow${w.glows.length === 1 ? "" : "s"}, ${w.grows.length} grow${w.grows.length === 1 ? "" : "s"}`]; })),
+    kids: C.kids.filter((k) => !k.unnamed).map((k) => { const w = kidWeek(D, C, k); return `${k.name}: ${plural(w.glows.length, "win")}, ${w.grows.length} to work on`; }).join(" · "),
     growth: `${readyIdeas(D).length} idea${readyIdeas(D).length === 1 ? "" : "s"} ready${expsDue(D, M).length ? ` · ${expsDue(D, M).length} experiment to check` : ""}`,
     plan: `${acts} in the coming week`, one: (g.issues || []).length ? `${g.issues.length} raised` : "nothing raised", wrap: "" };
   return `<div class="fm-tile s4 fm-gt"><div class="fm-rowsplit"><div><span class="fm-kicker">${M.isToday ? "Today" : `${M.day}, ${fmtD(M.next)}`} · about 30 minutes</span><h3 class="fm-name">${TALK}</h3></div>
@@ -411,16 +416,112 @@ function gtCard(D, C) {
     <p class="sub">One screen at a time. Add things for it during the week from <button class="fm-link" data-tab="week">This week</button> → Your turn.</p></div>`;
 }
 
+// A round initial for each person (two letters when two names share a first letter).
+const AV_COLORS = ["#2C6B70", "#9B4FB5", "#C46F1E", "#3F6FBF", "#B0434A", "#4C8A3F"];
+function avatar(C, id) {
+  const ids = ["lokesh", "archana", ...C.kids.filter((k) => !k.unnamed).map((k) => k.id)], i = Math.max(0, ids.indexOf(id)), n = C.name(id) || "?";
+  const clash = ids.some((x) => x !== id && (C.name(x) || "")[0] === n[0]);
+  return `<span class="fm-av" style="background:${AV_COLORS[i % AV_COLORS.length]}" aria-hidden="true">${esc(n.slice(0, clash ? 2 : 1))}</span>`;
+}
+// A big text box that grows as you type. With `enter`, Enter adds what's typed (Shift+Enter: new line).
+const bigBox = (key, ph, enter, extra = "", rows = 3, value = "") => `<div class="fm-entry"><textarea class="fm-bigbox fm-grow" rows="${rows}" data-keep="${key}" placeholder="${esc(ph)}"${enter ? ` data-enter="${enter}"` : ""} ${extra}>${esc(value)}</textarea>${enter ? `<div class="fm-keyhint"><span>Enter adds it · Shift+Enter for a new line</span><button type="button" class="fm-btn sm" data-act="enteradd">Add</button></div>` : ""}</div>`;
+
+// The coach's drafts for this Growing Together's kids talk (Mode R writes review/<week>.json kidTalk).
+function coachKidTalk(D, M) {
+  return (D.reviews || []).filter((r) => r.kidTalk?.for === M.next).map((r) => r.kidTalk).at(-1) || null;
+}
+// What's written for each child at this talk: from what's saved, else the coach's script.
+function ktInit(D, C, M) {
+  const ck = coachKidTalk(D, M);
+  return Object.fromEntries(C.kids.filter((k) => !k.unnamed).map((k) => {
+    const t = talksOf(D, k.id)[M.next] || {}, w = t.workOn || {}, cs = ck?.kids?.[k.id]?.workOn?.script || [];
+    return [k.id, { callOut: t.callOut || "", trait: w.trait || "", plan: w.plan || "", opener: w.opener || "", script: (w.script || cs).map((x) => ({ step: x.step || "", say: x.say || "" })), coachAt: ck?.draftedAt || null }];
+  }));
+}
+
+function thanksStep(D, C, M) {
+  const F = ctx.S.fam, R = D.rel || {}, from = F.thFrom || F.me, named = C.kids.filter((k) => !k.unnamed);
+  const to = [...["lokesh", "archana"].filter((p) => p !== from), ...named.map((k) => k.id)];
+  const appr = (R.appreciation || []).filter((a) => a.date > M.last).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const card = (id) => { const list = appr.filter((a) => a.to === id);
+    return `<div class="fm-gcard"><h3 class="fm-gname">${avatar(C, id)}${esc(C.name(id))}</h3>
+      ${list.length ? `<ul class="fm-glines">${list.map((a) => `<li><span>${esc(a.text)}</span><span class="by">${esc(C.name(a.from))}<button type="button" class="fm-x" data-act="del" data-file="rel" data-list="appreciation" data-id="${a.id}" aria-label="Remove">×</button></span></li>`).join("")}</ul>` : ""}
+      ${bigBox(`th:${id}`, "Thank you for…", "thanks", `data-to="${id}"`)}</div>`; };
+  return `<div class="fm-saying"><span class="sub">Who's saying it:</span><span class="fm-seg2" role="group">${["lokesh", "archana"].map((p) => `<button type="button" data-act="thfrom" data-p="${p}" aria-pressed="${p === from}">${esc(C.name(p))}</button>`).join("")}</span></div>
+    <div class="fm-gcards">${to.map(card).join("")}</div>`;
+}
+
+const obsItem = (o, C, me, kid) => `<li><span>${esc(o.note || o.trait)}</span><span class="by">${o.trait && o.note ? `${esc(o.trait)} · ` : ""}${esc(C.name(o.by))}${o.by === me ? `<button type="button" class="fm-x" data-act="kobsdel" data-kid="${kid}" data-id="${o.id}" aria-label="Remove">×</button>` : ""}</span></li>`;
+
+function kidsStep(D, C, M) {
+  const F = ctx.S.fam, half = F.kHalf || "g", named = C.kids.filter((k) => !k.unnamed), coach = coachKidTalk(D, M), ck = coach?.kids || {};
+  const dr = (F.ktDraft = F.ktDraft || ktInit(D, C, M));
+  for (const k of named) { // a new draft from the coach replaces the script it drafted before
+    const d = (dr[k.id] = dr[k.id] || { callOut: "", trait: "", plan: "", opener: "", script: [], coachAt: null }), cs = ck[k.id]?.workOn?.script;
+    if (coach && d.coachAt !== coach.draftedAt) { if (cs?.length) d.script = cs.map((x) => ({ step: x.step || "", say: x.say || "" })); d.coachAt = coach.draftedAt; }
+  }
+  const tog = `<div class="fm-tog2" role="group" aria-label="Part"><button type="button" class="g" data-act="khalf" data-v="g" aria-pressed="${half === "g"}">1 · Wins</button><button type="button" class="w" data-act="khalf" data-v="w" aria-pressed="${half === "w"}">2 · Work on</button></div>`;
+  const run = F.run?.kind === "kids" ? F.run : null;
+  const winCard = (k) => { const w = kidWeek(D, C, k), d = dr[k.id], says = ck[k.id]?.winSays || [], teen = stageOf(k) === "teen";
+    return `<section class="fm-gcard fm-kidtalk" data-kid="${k.id}"><h3 class="fm-gname">${avatar(C, k.id)}${esc(k.name)}<span class="sub">${plural(w.glows.length, "win")}</span></h3>
+      ${w.glows.length ? `<ul class="fm-glines win">${w.glows.map((o) => obsItem(o, C, F.me, k.id)).join("")}</ul>` : ""}
+      ${bigBox(`win:${k.id}`, `What did ${k.name} do well?`, "win", `data-kid="${k.id}"`)}
+      <div class="fm-sayit"><span class="fm-subk">Say it (optional)</span>
+        ${says.length ? `<div class="fm-sugg">${says.map((s) => `<button type="button" data-act="usesay">${esc(s)}</button>`).join("")}</div>` : ""}
+        <textarea class="fm-bigbox sm fm-grow" rows="2" data-kt="callOut" data-keep="co:${k.id}" placeholder="${teen ? "e.g. On the drive: “I noticed how you helped your teammate.”" : "e.g. At bedtime: “You were so patient waiting for your turn today.”"}">${esc(d.callOut)}</textarea></div></section>`; };
+  const workCard = (k) => {
+    const w = kidWeek(D, C, k), d = dr[k.id], st = stageOf(k), prev = planOf(D, k.id, M.next, true), cw = ck[k.id]?.workOn, hopes = hopesOf(D, k.id);
+    const opts = [...new Set([...hopes, ...valueGroups(D).flatMap(([, l]) => l), ...(d.trait ? [d.trait] : [])])];
+    return `<section class="fm-gcard fm-kidtalk" data-kid="${k.id}"><h3 class="fm-gname">${avatar(C, k.id)}${esc(k.name)}</h3>
+      ${prev ? `<div class="fm-lastline"><span><b>Last time:</b> ${esc(prev.workOn.plan || prev.workOn.opener || prev.workOn.trait)}</span>
+        <div class="fm-choice small" role="group">${Object.entries(RESULTS).map(([r, l]) => `<button type="button" data-act="ktresult" data-kid="${k.id}" data-w="${prev.week}" data-r="${r}" aria-pressed="${prev.result === r}">${l}</button>`).join("")}</div></div>` : ""}
+      ${w.grows.length ? `<ul class="fm-glines grow">${w.grows.map((o) => obsItem(o, C, F.me, k.id)).join("")}</ul>` : `<p class="sub">Nothing logged to work on with ${esc(k.name)}. Add one, or skip.</p>`}
+      ${bigBox(`grow:${k.id}`, `Something to work on with ${k.name}?`, "grow", `data-kid="${k.id}"`, 2)}
+      <label class="fm-kline"><span class="sub">Value</span><select data-kt="trait" data-keep="tr:${k.id}"><option value="">Choose…</option>${opts.map((v) => `<option${v === d.trait ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+      <div class="fm-coach"><div class="ch"><b>How we'll say it</b>${cw ? `<span class="src">Drafted by your coach from what you logged · edit freely</span>` : ""}</div>
+        ${cw ? `${cw.about ? `<p class="fm-about">${esc(cw.about)}</p>` : ""}${cw.opens?.length ? `<span class="fm-subk">Ways to open · tap one to use it</span><div class="fm-sugg">${cw.opens.map((s) => `<button type="button" data-act="useopen" class="${s === d.opener ? "used" : ""}">${esc(s)}</button>`).join("")}</div>` : ""}`
+          : coach ? `<p class="sub">No draft for ${esc(k.name)} this week: nothing was logged to work on.</p>` : ""}
+        <span class="fm-subk">Your opening line</span><textarea class="fm-opener fm-grow" rows="2" data-kt="opener" data-keep="op:${k.id}" placeholder="${cw ? "Tap a way to open above, or write your own." : "How you'll start, in your own words."}">${esc(d.opener)}</textarea>
+        ${d.script.length ? `<span class="fm-subk">The script</span><ol class="fm-script">${d.script.map((x, i) => `<li><span class="h">${esc(x.step)}</span><textarea class="fm-grow" rows="2" data-kts="${i}" data-keep="sc:${k.id}:${i}">${esc(x.say)}</textarea></li>`).join("")}</ol>` : ""}
+        ${cw?.avoid ? `<div class="fm-avoid"><b>Avoid:</b> ${esc(cw.avoid)}</div>` : ""}
+        <div class="fm-tools">${cw && !run ? `<button type="button" class="fm-btn sm" data-act="kdraft" data-kid="${k.id}">↻ Another version</button><button type="button" class="fm-btn sm" data-act="kdraft" data-kid="${k.id}" data-note="shorter">Shorter</button>` : ""}${d.opener || d.script.length ? `<button type="button" class="fm-btn sm" data-act="kcopy" data-kid="${k.id}">Copy</button>` : ""}</div>
+      </div>
+      <span class="fm-subk">Our plan</span><textarea class="fm-bigbox fm-grow" rows="3" data-kt="plan" data-keep="pl:${k.id}" placeholder="${st === "teen" ? `e.g. ${esc(C.name("lokesh"))} talks with ${esc(k.name)} on Tuesday; agree a phone-down time together; check in Sunday.` : `e.g. Turn-taking game with a timer after dinner, Mon, Wed and Fri.`}">${esc(d.plan)}</textarea>
+      ${cw ? "" : `<details class="fm-more fm-tips"><summary>${st === "teen" ? "How to have the talk" : "What works at this age"}</summary><dl>${KID_TIPS[st].map(([h, t]) => `<dt>${h}</dt><dd>${t}</dd>`).join("")}</dl></details>`}
+    </section>`;
+  };
+  const coachBar = half !== "w" ? "" : run ? `<p class="sub fam-run">Your coach is drafting how to say it… usually 2–4 minutes. ${run.url ? `<a href="${esc(run.url)}" target="_blank" rel="noopener">View run</a> · ` : ""}<button class="fm-link" data-act="reload">Check now</button></p>`
+    : coach ? "" : `<div class="fm-coachask"><p>Your coach can draft ways to open, a step-by-step script and what to avoid for each child, from what you logged and matched to their age.</p><button type="button" class="fm-btn pri" data-act="kdraft">Draft them now (2–4 min)</button></div>`;
+  return `${tog}${coachBar}<div class="fm-gcards two">${named.map(half === "g" ? winCard : workCard).join("")}</div>
+    <p class="fm-hint">${half === "g" ? "Be specific about what they did, and say it soon. Then tap 2 · Work on." : "One thing each. No shaming, no comparing."}</p>`;
+}
+
+function planStep(D, C, M) {
+  const F = ctx.S.fam, days = Array.from({ length: 7 }, (_, i) => addDays(M.next, i + 1)), named = C.kids.filter((k) => !k.unnamed);
+  if (!days.includes(F.planDay)) F.planDay = days.find((d) => wkday(d) === 6) || days[0];
+  const acts = (D.home?.activities || []).filter((a) => a.date && days.includes(a.date) && a.status !== "skipped").sort((a, b) => ((a.time || "") < (b.time || "") ? -1 : 1));
+  const fors = [["family", "Family"], ["us", "Us"], ...named.map((k) => [k.id, k.name])], forSel = F.plFor || "family";
+  const edge = (a) => (a.for === "us" ? "#B0434A" : a.for && a.for !== "family" ? AV_COLORS[(2 + named.findIndex((k) => k.id === a.for)) % AV_COLORS.length] : "var(--fam)");
+  const ev = (a) => `<li class="fm-ev${a.calendarAt ? " cal" : ""}" style="border-left-color:${edge(a)}"><span class="t">${[timeLabel(a.time), a.for === "us" ? "us" : a.for && a.for !== "family" ? C.name(a.for) : "family"].filter(Boolean).map(esc).join(" · ")}</span><b>${esc(a.what)}</b><button type="button" class="fm-x" data-act="actdel" data-id="${a.id}" aria-label="Remove ${esc(a.what)}">×</button></li>`;
+  const toCal = acts.filter((a) => a.status === "planned" && !a.calendarAt).length;
+  return `<div class="fm-ideas">${ACT_IDEAS.concat("Date night").map((x) => `<button type="button" class="fm-vchip" data-act="plidea" data-v="${esc(x)}">${esc(x)}</button>`).join("")}</div>
+    <div class="fm-weekgrid">${days.map((d) => { const list = acts.filter((a) => a.date === d), we = [0, 6].includes(wkday(d));
+      return `<div class="fm-wday${we ? " we" : ""}${d === F.planDay ? " sel" : ""}"><div class="dh"><b>${new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short" })}</b><span>${fmtD(d)}</span></div>
+        ${list.length ? `<ul>${list.map(ev).join("")}</ul>` : ""}<button type="button" class="fm-wadd" data-act="plday" data-d="${d}" aria-label="Add to ${dayLabel(d)}">+</button></div>`; }).join("")}</div>
+    <div class="fm-pladd"><b>Add to ${dayLabel(F.planDay)}</b>
+      ${bigBox("pl:what", "What? e.g. Pumpkin patch at Marymoor", "plan", 'name="plwhat"', 2)}
+      <div class="fm-plrow"><input type="time" name="pltime" data-keep="pl:time" aria-label="Time (optional)"><span class="fm-choice small fm-for" role="group" aria-label="Who it's for">${fors.map(([k, l]) => `<button type="button" data-act="plfor" data-k="${k}" aria-pressed="${k === forSel}">${esc(l)}</button>`).join("")}</span>
+        <input name="plwhere" data-keep="pl:where" placeholder="Where (optional)"></div></div>
+    <p class="fm-hint">“Add the week to Outlook” downloads a calendar file with ${toCal ? `${toCal} activit${toCal === 1 ? "y" : "ies"}` : "the week's activities"} not yet on the calendar; open it and they go into Outlook.</p>`;
+}
+
 function walk(D, C) {
-  const F = ctx.S.fam, R = D.rel || {}, M = meetDates(D, C.today), steps = walkSteps(D, C), me = F.me, other = me === "lokesh" ? "archana" : "lokesh";
+  const F = ctx.S.fam, R = D.rel || {}, M = meetDates(D, C.today), steps = walkSteps(D, C);
   let i = steps.findIndex((s) => s[0] === F.walk); if (i < 0) { i = 0; F.walk = steps[0][0]; }
   const [key, title, hint] = steps[i], last = i === steps.length - 1;
   let body = "";
-  if (key === "thanks") {
-    const appr = (R.appreciation || []).filter((a) => a.date > M.last).sort((a, b) => (a.date < b.date ? -1 : 1));
-    body = `${appr.length ? `<ul class="fam-list quotes big">${appr.map((a) => `<li><span><b>${esc(C.name(a.from))} → ${esc(C.name(a.to))}:</b> ${esc(a.text)}</span></li>`).join("")}</ul>` : `<p class="fm-fsub">None written this week. Say one each, out loud.</p>`}
-      <div class="fam-form"><select name="to">${[other, ...C.kids.filter((k) => !k.unnamed).map((k) => k.id)].map((id) => `<option value="${id}">To ${esc(C.name(id))}</option>`).join("")}</select><input name="text" placeholder="Add one now: thank you for…"><button class="fm-btn sm" data-act="addappreciation">Add</button></div>`;
-  } else if (key.startsWith("kid:")) body = kidTalkSections(D, C, key.slice(4));
+  if (key === "thanks") body = thanksStep(D, C, M);
+  else if (key === "kids") body = kidsStep(D, C, M);
   else if (key === "growth") {
     const due = expsDue(D, M), g = readyIdeas(D)[0];
     if (g && F.growId !== g.id) { F.growId = g.id; F.talkDraft = null; }
@@ -433,11 +534,8 @@ function walk(D, C) {
         <div><span class="sub">Check in after</span><div class="fm-choice small" role="group">${CHECK_IN.map(([k, l]) => `<button type="button" data-act="talkdays" data-k="${k}" aria-pressed="${d.days === k}">${l}</button>`).join("")}</div></div>
         ${comp.length ? `<div><span class="fm-kicker">Which compass value does it serve?</span>${valueChips(comp, d.values, "talkvalue")}</div>` : ""}
         ${readyIdeas(D).length > 1 ? `<p class="sub">${readyIdeas(D).length - 1} more waiting; one a week is plenty.</p>` : ""}` : ""}`;
-  } else if (key === "plan") {
-    const wk = C.home.upcoming.filter((a) => a.date <= addDays(M.next, 7));
-    body = `${wk.length ? `<ul class="fm-acts">${wk.map((a) => actRow(a, C, "upcoming")).join("")}</ul>` : `<p class="fm-fsub">Nothing planned yet for the coming week.</p>`}
-      <div class="fm-actadd" id="actadd">${actForm(D, C, null, true)}</div>`;
-  } else if (key === "one") {
+  } else if (key === "plan") body = planStep(D, C, M);
+  else if (key === "one") {
     const issues = ((R.growing || {})[M.next] || {}).issues || [];
     body = `${issues.length ? issues.map((x) => `<p class="fm-issue big">“${esc(x.text)}”<span class="sub"> ${esc(C.name(x.by))}, ${fmtD(x.date)}</span></p>`).join("") + (issues.length > 1 ? `<p class="sub">Pick one for today; the other can wait a week.</p>` : "") : `<p class="fm-fsub">Nothing raised this week. Anything now?</p>`}
       <div class="fam-form"><input name="issue" placeholder="Something on your mind?"><button class="fm-btn sm" data-act="raiseissue">Add</button></div>
@@ -446,16 +544,88 @@ function walk(D, C) {
     const rv = (D.reviews || []).find((r) => r.weekStart === C.week), n = rv?.notes || {};
     const kidsSaved = C.kids.filter((k) => talksOf(D, k.id)[M.next]?.workOn).map((k) => `${esc(k.name)}: ${esc(talksOf(D, k.id)[M.next].workOn.trait || "a plan")}`);
     const exps = growthItems(D).filter((g) => g.experiment && g.experiment.from === C.today).map((g) => esc(g.experiment.what));
-    const plans = C.home.upcoming.filter((a) => a.date <= addDays(M.next, 7)).length;
-    body = `<ul class="fm-saved">${kidsSaved.length ? `<li><b>Kids:</b> ${kidsSaved.join(" · ")}</li>` : ""}${exps.length ? `<li><b>Trying:</b> ${exps.join(" · ")}</li>` : ""}<li><b>This week:</b> ${plans} family activit${plans === 1 ? "y" : "ies"} planned</li></ul>
+    const plans = C.home.upcoming.filter((a) => a.date <= addDays(M.next, 7)).length, thanks = (R.appreciation || []).filter((a) => a.date > M.last).length;
+    body = `<ul class="fm-saved"><li><b>Thank-yous:</b> ${thanks}</li>${kidsSaved.length ? `<li><b>Kids:</b> ${kidsSaved.join(" · ")}</li>` : ""}${exps.length ? `<li><b>Trying:</b> ${exps.join(" · ")}</li>` : ""}<li><b>This week:</b> ${plans} family activit${plans === 1 ? "y" : "ies"} planned</li></ul>
       <label class="fm-fld"><b>What we agreed · one per line</b><textarea data-notes="changes" rows="4" placeholder="e.g. Lunches packed the night before">${esc((n.changes || []).join("\n"))}</textarea></label>
       <label class="fm-fld"><b>What we talked about (optional)</b><textarea data-notes="discussed" rows="3">${esc(n.discussed || "")}</textarea></label>`;
   }
-  return `<div class="fm-focusscreen fm-walk"><button class="fm-back" data-act="walkexit">‹ Leave</button>
+  const wide = ["thanks", "kids", "plan"].includes(key);
+  return `<div class="fm-focusscreen fm-walk${wide ? " wide" : ""}"><button class="fm-back" data-act="walkexit">‹ Leave</button>
     <div class="fm-walkhead"><span class="fm-kicker">${TALK} · step ${i + 1} of ${steps.length}</span><span class="fm-dots">${steps.map((_, j) => `<i class="${j < i ? "done" : j === i ? "now" : ""}"></i>`).join("")}</span></div>
     <h2 class="fm-ftitle">${title}</h2><p class="fm-fsub">${hint}</p>${body}
-    <div class="fm-fbar">${i ? `<button class="fm-btn" data-act="walkprev">‹ Back</button>` : "<span></span>"}<button class="fm-btn pri" data-act="walknext">${last ? "Finish" : "Next ›"}</button></div></div>`;
+    <div class="fm-fbar">${i ? `<button class="fm-btn" data-act="walkprev">‹ Back</button>` : "<span></span>"}<span class="fm-fbarr">${key === "plan" ? `<button class="fm-btn" data-act="plics">Add the week to Outlook</button>` : ""}<button class="fm-btn pri" data-act="walknext">${last ? "Finish" : "Next ›"}</button></span></div></div>`;
 }
+
+// What's typed in the Enter-to-add boxes (thank-yous, wins, things to work on, the week's plan),
+// saved in one write per file. Boxes are cleared first so a redraw doesn't bring the text back.
+async function addEntries(els) {
+  const F = ctx.S.fam, today = todayISO(), th = [], obs = [], undo = [];
+  let plan = false;
+  for (const el of els) {
+    const text = el.value.trim(), type = el.dataset.enter; if (!text) continue;
+    if (type === "plan") { plan = true; continue; }
+    undo.push([el, el.value]); el.value = "";
+    if (type === "thanks") th.push({ id: newId(), date: today, from: F.thFrom || F.me, to: el.dataset.to, text });
+    else obs.push([el.dataset.kid, { id: newId(), date: today, by: F.me, trait: "", type: type === "win" ? "encourage" : "correct", note: text }]);
+  }
+  try {
+    if (th.length) await ctx.store.update(FILES.rel[0], FILES.rel[1], (r) => ({ ...r, appreciation: [...(r.appreciation || []), ...th] }), `family: ${th.length > 1 ? `${th.length} thank-yous` : "appreciation"}`);
+    if (obs.length) await ctx.store.update(FILES.kids[0], FILES.kids[1], (k) => { for (const [who, o] of obs) { k[who] = k[who] || { appointments: [], goals: [], observations: [] }; k[who].observations = [...(k[who].observations || []), o]; } return k; },
+      `family: ${obs.map(([who, o]) => `${who} ${GLOW[o.type].toLowerCase()}`).join(", ")}`);
+    if (plan) await planAdd();
+  } catch (e) {
+    undo.forEach(([el, v]) => { el.value = v; });
+    flash("Couldn't save: " + (e.message || e), true);
+  }
+  draw();
+}
+// The Plan-the-week add box → a family activity on the chosen day.
+async function planAdd() {
+  const F = ctx.S.fam, box = document.querySelector(".fm-pladd"); if (!box) return;
+  const f = (n) => box.querySelector(`[name=${n}]`), what = f("plwhat").value.trim(); if (!what) return;
+  const time = f("pltime").value, where = f("plwhere").value.trim(), who = F.plFor || "family";
+  const fields = { what, date: F.planDay, ...(time ? { time } : {}), ...(where ? { where } : {}), ...(who !== "family" ? { for: who } : {}) };
+  f("plwhat").value = ""; f("pltime").value = ""; f("plwhere").value = ""; F.plFor = "family"; // who it's for goes back to Family for the next one
+  await ctx.store.update(FILES.home[0], FILES.home[1], (h) => ({ ...h, activities: [...(h.activities || []), { id: newId(), ...fields, status: "planned", by: F.me, added: todayISO() }] }), "family: family activity");
+}
+
+// The week's activities as an .ics file (floating local times; all-day without a time). Kids'
+// appointments are prefixed with their name, as the Outlook links do.
+function weekIcs(acts, C) {
+  const pad = (n) => String(n).padStart(2, "0"), d8 = (iso) => iso.replace(/-/g, "");
+  const tx = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  const fold = (l) => { const out = []; while (l.length > 74) { out.push(l.slice(0, 74)); l = " " + l.slice(74); } out.push(l); return out.join("\r\n"); };
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Family dashboard//Growing Together//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"];
+  for (const a of acts) {
+    L.push("BEGIN:VEVENT", `UID:${a.id}@family-dashboard`, `DTSTAMP:${stamp}`);
+    if (a.time) { const [h, m] = a.time.split(":").map(Number); L.push(`DTSTART:${d8(a.date)}T${pad(h)}${pad(m)}00`, `DTEND:${d8(a.date)}T${h + 2 > 23 ? "235900" : `${pad(h + 2)}${pad(m)}00`}`); }
+    else L.push(`DTSTART;VALUE=DATE:${d8(a.date)}`, `DTEND;VALUE=DATE:${d8(addDays(a.date, 1))}`);
+    L.push(`SUMMARY:${tx(a.for && !["family", "us"].includes(a.for) ? `${C.name(a.for)}: ${a.what}` : a.what)}`);
+    if (a.where) L.push(`LOCATION:${tx(a.where)}`);
+    L.push("DESCRIPTION:Planned at Growing Together on our family dashboard.", "END:VEVENT");
+  }
+  L.push("END:VCALENDAR");
+  return L.map(fold).join("\r\n") + "\r\n";
+}
+
+// Keeps what's typed across a redraw: values of [data-keep] boxes, and which one had the cursor.
+// (The kids talk boxes, [data-kt], come back from F.ktDraft instead.)
+function stash() {
+  const F = ctx.S.fam, vals = {}, a = document.activeElement, fk = a?.dataset?.keep || null;
+  let n = 0;
+  document.querySelectorAll("#main [data-keep]").forEach((el) => { if (!el.matches("[data-kt],[data-kts]")) { vals[el.dataset.keep] = el.value; n++; } });
+  if (n || fk) F.keepVals = { vals, focus: fk, sel: fk && typeof a.selectionStart === "number" ? [a.selectionStart, a.selectionEnd] : null };
+}
+function unstash(main) {
+  const F = ctx.S.fam, K = F.keepVals; F.keepVals = null;
+  const at = (k) => main.querySelector(`[data-keep="${CSS.escape(k)}"]`);
+  if (K) for (const [k, v] of Object.entries(K.vals)) { const el = at(k); if (el && !el.matches("[data-kt],[data-kts]")) el.value = v; }
+  main.querySelectorAll("textarea.fm-grow").forEach(autoGrow);
+  const el = K?.focus && at(K.focus);
+  if (el) { el.focus({ preventScroll: true }); if (K.sel) try { el.setSelectionRange(Math.min(K.sel[0], el.value.length), Math.min(K.sel[1], el.value.length)); } catch { /* select */ } }
+}
+function autoGrow(el) { el.style.height = "auto"; el.style.height = `${el.scrollHeight + 2}px`; }
 
 // Compass and rituals, together: look at it often, edit it rarely.
 function foundationsTile(R, C, me, other) {
@@ -612,7 +782,7 @@ function kidWeek(D, C, k) {
 const talksOf = (D, id) => D.kids?.[id]?.talks || {};
 // The plan from the latest talk on or before `upTo` (or strictly before it).
 function planOf(D, id, upTo, strict) {
-  const T = talksOf(D, id), w = Object.keys(T).filter((x) => (strict ? x < upTo : x <= upTo) && T[x].workOn?.plan).sort().at(-1);
+  const T = talksOf(D, id), w = Object.keys(T).filter((x) => (strict ? x < upTo : x <= upTo) && (T[x].workOn?.plan || T[x].workOn?.opener)).sort().at(-1);
   return w ? { week: w, ...T[w] } : null;
 }
 const hopesOf = (D, id) => D.kids?.[id]?.hopes || [];
@@ -637,7 +807,9 @@ function kidTile(D, C, k) {
     <div class="fm-rowsplit"><h3 class="fm-name">${esc(k.name)}</h3><button class="fm-link" data-act="kidfocus" data-f="hopes" data-kid="${k.id}">${hopes.length ? "Change values" : "Choose values"}</button></div>
     ${hopes.length ? `<div class="fm-vchips">${hopes.map((h) => `<span class="fm-vchip on">${esc(h)}</span>`).join("")}</div>` : `<p class="sub">Choose up to 3 values you hope ${esc(k.name)} grows into.</p>`}
     <p class="fm-kidweek"><b class="g">${w.glows.length} glow${w.glows.length === 1 ? "" : "s"}</b> · <b class="r">${w.grows.length} grow${w.grows.length === 1 ? "" : "s"}</b> <span class="sub">this week</span></p>
-    ${plan ? `<div class="fm-working"><span class="fm-kicker">Working on${plan.workOn.trait ? ` · ${esc(plan.workOn.trait)}` : ""}</span><p>${esc(plan.workOn.plan)}</p></div>` : ""}
+    ${plan ? `<div class="fm-working"><span class="fm-kicker">Working on${plan.workOn.trait ? ` · ${esc(plan.workOn.trait)}` : ""}</span>${plan.workOn.plan ? `<p>${esc(plan.workOn.plan)}</p>` : ""}
+      ${plan.workOn.opener ? `<p class="fm-openline"><span class="sub">We'll open with</span> ${esc(plan.workOn.opener)}</p>` : ""}
+      ${plan.workOn.script?.length ? `<details class="fm-more"><summary>How we'll say it · ${plan.workOn.script.length} steps</summary><ol class="fm-script ro">${plan.workOn.script.map((x) => `<li><span class="h">${esc(x.step)}</span><span>${esc(x.say)}</span></li>`).join("")}</ol></details>` : ""}</div>` : ""}
     ${w.obs.length ? `<details class="fm-more"><summary>This week's notes (${w.obs.length})</summary><ul class="fm-obs">${w.obs.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).map((o) => obsLine(o, C, o.by === F.me)).join("")}</ul></details>` : ""}
     ${navya}
   </div>`;
@@ -679,7 +851,7 @@ function kidFocus(D, C) {
       + `<p class="fm-hint">Heart, mind and will are Character Lab's three kinds of strengths: how we treat others, how we think, and how we get things done.</p>`
       + bar(`<b>${d.length}</b> of 3 chosen`, `<button class="fm-btn pri" data-act="savehopes"${d.length ? "" : " disabled"}>Save</button>`);
   } else if (f === "talk") {
-    const dr = (F.ktDraft = F.ktDraft || Object.fromEntries(named.map((k) => { const t = talksOf(D, k.id)[M.next] || {}; return [k.id, { callOut: t.callOut || "", trait: t.workOn?.trait || "", plan: t.workOn?.plan || "" }]; })));
+    F.ktDraft = F.ktDraft || ktInit(D, C, M);
     body = head("Talk about the kids", `${M.isToday ? "Today" : `${M.day}, ${fmtD(M.next)}`} · about 10 minutes. Wins first, then one thing each to work on. Just the two of you for now.`)
       + kidTalkSections(D, C)
       + bar("No shaming, no comparing.", `<button class="fm-btn pri" data-act="savekidtalk">Save</button>`);
@@ -690,7 +862,7 @@ function kidFocus(D, C) {
 // Each child's part of the kids talk: last week's plan, the wins, one thing to work on.
 function kidTalkSections(D, C, only) {
   const F = ctx.S.fam, named = C.kids.filter((k) => !k.unnamed), M = meetDates(D, C.today);
-    const dr = (F.ktDraft = F.ktDraft || Object.fromEntries(named.map((k) => { const t = talksOf(D, k.id)[M.next] || {}; return [k.id, { callOut: t.callOut || "", trait: t.workOn?.trait || "", plan: t.workOn?.plan || "" }]; })));
+  const dr = (F.ktDraft = F.ktDraft || ktInit(D, C, M));
   return named.filter((k) => !only || k.id === only).map((k) => {
         const w = kidWeek(D, C, k), st = stageOf(k), prev = planOf(D, k.id, M.next, true), d = dr[k.id], hopes = hopesOf(D, k.id);
         const opts = [...new Set([...hopes, ...valueGroups(D).flatMap(([, l]) => l)])];
@@ -708,17 +880,22 @@ function kidTalkSections(D, C, only) {
         </section>`; }).join("");
 }
 
-// Saves what was written in the kids talk (from its own screen or Sunday's walk-through).
+// Saves what was written in the kids talk (Sunday's walk-through, or the talk screen): how we'll
+// call out the wins, and the one thing to work on with its value, opening line, script and plan.
 function saveKidTalk(dr, M) {
   return save("kids", (k) => { for (const [who, d] of Object.entries(dr)) { const kd = (k[who] = k[who] || { appointments: [], goals: [], observations: [] }), T = { ...(kd.talks || {}) };
-        const entry = { ...(T[M.next] || {}), callOut: d.callOut, ...(d.plan || d.trait ? { workOn: { trait: d.trait, plan: d.plan } } : {}) };
-        if (!entry.callOut) delete entry.callOut; if (!d.plan && !d.trait) delete entry.workOn;
+        const tr = (x) => String(x || "").trim(), entry = { ...(T[M.next] || {}) }, callOut = tr(d.callOut), trait = tr(d.trait), plan = tr(d.plan), opener = tr(d.opener);
+        const script = (d.script || []).map((x) => ({ step: tr(x.step), say: tr(x.say) })).filter((x) => x.step && x.say);
+        if (callOut) entry.callOut = callOut; else delete entry.callOut;
+        if (trait || plan || opener) entry.workOn = { ...(trait ? { trait } : {}), ...(plan ? { plan } : {}), ...(opener ? { opener } : {}), ...(script.length ? { script } : {}) }; else delete entry.workOn;
         if (Object.keys(entry).length) T[M.next] = entry; else delete T[M.next]; kd.talks = T; } return k; }, `kids talk ${M.next}`);
 }
-// The talk screen's boxes, read back into the draft before it redraws.
-function readKidTalk(root) {
+// The talk's boxes, read back into the draft (before a redraw, a save or a step change).
+function readKidTalk() {
   const F = ctx.S.fam; if (!F.ktDraft) return;
-  root.ownerDocument.querySelectorAll(".fm-kidtalk").forEach((sec) => { const d = F.ktDraft[sec.dataset.kid]; if (!d) return; sec.querySelectorAll("[data-kt]").forEach((el) => { d[el.dataset.kt] = el.value.trim(); }); });
+  document.querySelectorAll(".fm-kidtalk[data-kid]").forEach((sec) => { const d = F.ktDraft[sec.dataset.kid]; if (!d) return;
+    sec.querySelectorAll("[data-kt]").forEach((el) => { d[el.dataset.kt] = el.value; });
+    sec.querySelectorAll("[data-kts]").forEach((el) => { const x = d.script?.[+el.dataset.kts]; if (x) x.say = el.value; }); });
 }
 
 /* ── Growth: ideas from Lokesh's reading, podcasts and thinking, to talk about together ── */
@@ -1023,7 +1200,7 @@ async function startRun(kind, arg) {
   try {
     const r = await fireRoutine(kind === "finance" ? "family finance" : `family read ${arg}`);
     F.run = { kind, url: r.sessionUrl || null, at: Date.now() };
-    flash(kind === "finance" ? "Syncing from Monarch. Tap Check now in a few minutes." : "Drafting this week's read. Tap Check now in a few minutes.");
+    flash(kind === "finance" ? "Syncing from Monarch. Tap Check now in a few minutes." : kind === "kids" ? "Your coach is drafting how to say it. Tap Check now in 2–4 minutes." : "Drafting this week's read. Tap Check now in a few minutes.");
   } catch (e) {
     flash(e instanceof RoutineError ? e.message : "Couldn't start it: " + (e.message || e), true);
   }
@@ -1032,7 +1209,13 @@ async function startRun(kind, arg) {
 
 function wire(root, D, C) {
   const F = ctx.S.fam;
+  root.addEventListener("keydown", (e) => {
+    const t = e.target;
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || !t.matches?.("textarea[data-enter]")) return;
+    e.preventDefault(); if (t.value.trim()) addEntries([t]);
+  });
   root.addEventListener("input", (e) => {
+    if (e.target.matches?.("textarea.fm-grow")) autoGrow(e.target);
     const t = e.target, sel = t.matches("[data-pastsearch]") ? "[data-pastsearch]" : t.matches("[data-dishsearch]") ? "[data-dishsearch]" : null; if (!sel) return;
     clearTimeout(F.pastTimer);
     F.pastTimer = setTimeout(() => { F.pastTimer = null; if (sel === "[data-pastsearch]") F.pastQ = t.value; else F.pickQ = t.value; draw(); const n = document.querySelector(sel); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250);
@@ -1058,7 +1241,7 @@ function wire(root, D, C) {
     const act = t.dataset.act, box = form(t), today = todayISO();
     const kid = t.closest(".fam-kid")?.dataset.kid;
     const ensureKid = (k) => { k[kid] = k[kid] || { appointments: [], goals: [], observations: [] }; return k[kid]; };
-    if (act === "reload") { ctx.store.reviews.clear(); F.loaded = false; F.run = null; return renderFamilyView(ctx.store, ctx.S, ctx.renderApp); }
+    if (act === "reload") { readKidTalk(); stash(); ctx.store.reviews.clear(); F.loaded = false; F.run = null; return renderFamilyView(ctx.store, ctx.S, ctx.renderApp); }
     if (act === "tag" || act === "obstype") { const on = act === "obstype" || t.getAttribute("aria-pressed") !== "true"; t.closest(".fm-tags").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === t && on))); return; }
     if (act === "saveretire") {
       const b = t.closest(".rt-set"), num = (el) => (el.value.trim() === "" ? null : +el.value.replace(/[$,%\s]/g, ""));
@@ -1204,19 +1387,44 @@ function wire(root, D, C) {
     // ── kids
     if (act === "namekid") { const name = val(t.closest(".fam-form"), "kidname"); if (!name) return; return save("config", (c) => ({ ...c, kids: c.kids.map((k) => (k.id === kid ? { ...k, name } : k)) }), "kid's name"); }
     // ── Sunday's walk-through: Next saves the step you're on, then moves on
-    if (act === "walkstart") { F.walk = walkSteps(D, C)[0][0]; F.ktDraft = F.talkDraft = null; F.growId = null; window.scrollTo(0, 0); return draw(); }
-    if (act === "walkexit") { F.walk = null; F.ktDraft = F.talkDraft = null; return draw(); }
+    if (act === "walkstart") { F.walk = walkSteps(D, C)[0][0]; F.ktDraft = F.talkDraft = null; F.growId = null; F.thFrom = F.me; F.kHalf = "g"; F.planDay = null; window.scrollTo(0, 0); return draw(); }
+    if (act === "thfrom") { F.thFrom = t.dataset.p; return draw(); }
+    if (act === "enteradd") { const ta = t.closest(".fm-entry")?.querySelector("textarea[data-enter]"); if (ta?.value.trim()) return addEntries([ta]); ta?.focus(); return; }
+    if (act === "khalf") { F.kHalf = t.dataset.v; return draw(); }
+    if (act === "usesay" || act === "useopen") { const sec = t.closest(".fm-kidtalk"), box = sec.querySelector(`[data-kt=${act === "usesay" ? "callOut" : "opener"}]`);
+      box.value = t.textContent; autoGrow(box); t.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("used", b === t)); return; }
+    if (act === "kdraft") { readKidTalk(); const note = t.dataset.note, who = t.dataset.kid; return startRun("kids", `${C.week} kids${who ? ` ${who}` : ""}${note ? `: ${note}` : ""}`); }
+    if (act === "kcopy") { readKidTalk(); const d = F.ktDraft?.[t.dataset.kid], cw = coachKidTalk(D, meetDates(D, today))?.kids?.[t.dataset.kid]?.workOn; if (!d) return;
+      const text = [d.opener.trim() && `Open with: ${d.opener.trim()}`, d.script.length && d.script.map((x, i) => `${i + 1}. ${x.step}: ${x.say.trim()}`).join("\n"), cw?.avoid && `Avoid: ${cw.avoid}`, d.plan.trim() && `Our plan: ${d.plan.trim()}`].filter(Boolean).join("\n\n");
+      try { await navigator.clipboard.writeText(text); flash("Copied."); } catch { flash("Couldn't copy on this device.", true); } return; }
+    if (act === "kobsdel") { const who = t.dataset.kid; return save("kids", (k) => { k[who].observations = (k[who].observations || []).filter((o) => o.id !== t.dataset.id); return k; }, `${who} observation removed`); }
+    if (act === "plday") { F.planDay = t.dataset.d; draw(); root.ownerDocument.querySelector(".fm-pladd textarea")?.focus(); return; }
+    if (act === "plfor") { F.plFor = t.dataset.k; t.closest("[role=group]").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === t))); return; }
+    if (act === "plidea") { const i = root.querySelector(".fm-pladd [name=plwhat]"); i.value = t.dataset.v; autoGrow(i); i.focus(); return; }
+    if (act === "plics") {
+      const M = meetDates(D, today), days = Array.from({ length: 7 }, (_, j) => addDays(M.next, j + 1));
+      const acts = (D.home?.activities || []).filter((a) => a.status === "planned" && a.date && days.includes(a.date) && !a.calendarAt);
+      if (!acts.length) return flash("Everything planned this week is already on the calendar.");
+      const url = URL.createObjectURL(new Blob([weekIcs(acts, C)], { type: "text/calendar;charset=utf-8" })), a = document.createElement("a");
+      a.href = url; a.download = `family-week-${days[0]}.ics`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+      flash(`${acts.length} activit${acts.length === 1 ? "y" : "ies"} in the file. Open it to add ${acts.length === 1 ? "it" : "them"} to Outlook.`);
+      const ids = new Set(acts.map((x) => x.id)), at = new Date().toISOString();
+      return save("home", (h) => ({ ...h, activities: (h.activities || []).map((x) => (ids.has(x.id) ? { ...x, calendarAt: at } : x)) }), "week added to Outlook"); }
+    if (act === "walkexit") { readKidTalk(); const kd = F.walk === "kids" ? F.ktDraft : null; F.walk = null; F.ktDraft = F.talkDraft = null; if (kd) return saveKidTalk(kd, meetDates(D, today)); return draw(); }
     if (act === "walknext" || act === "walkprev") {
       const steps = walkSteps(D, C), i = Math.max(0, steps.findIndex((x) => x[0] === F.walk)), cur = steps[i][0], M = meetDates(D, today);
       const fwd = act === "walknext", finish = fwd && i === steps.length - 1;
       let notes = null;
       if (cur === "wrap") { const v = (k) => root.ownerDocument.querySelector(`.fm-walk [data-notes=${k}]`)?.value || ""; notes = { changes: v("changes").split("\n").map((x) => x.trim()).filter(Boolean), discussed: v("discussed").trim() }; }
-      const isKid = cur.startsWith("kid:");
-      if (isKid) readKidTalk(root);
+      const isKid = cur === "kids";
+      if (isKid) readKidTalk();
+      // Anything typed but not added yet (a thank-you, a win, the week's plan) is added on the way.
+      const pending = [...root.ownerDocument.querySelectorAll(".fm-walk textarea[data-enter]")].filter((x) => x.value.trim());
+      if (pending.length) await addEntries(pending);
       if (cur === "growth") readTalk(root);
       const kd = isKid ? F.ktDraft : null, gd = cur === "growth" ? F.talkDraft : null, gid = F.growId;
       F.walk = finish ? null : steps[Math.min(steps.length - 1, Math.max(0, i + (fwd ? 1 : -1)))][0];
-      if (isKid && !steps[i + (fwd ? 1 : -1)]?.[0]?.startsWith("kid:")) F.ktDraft = null; // keep the draft while moving between the kids
+      if (isKid) F.ktDraft = null;
       if (cur === "growth") { F.talkDraft = null; F.growId = null; }
       window.scrollTo(0, 0);
       if (kd) await saveKidTalk(kd, M);
