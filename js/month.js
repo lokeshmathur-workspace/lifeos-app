@@ -14,7 +14,7 @@ import { stepperHtml, reviewNudgeHtml, soFarLines, soFarHtml, dayPlanTasks } fro
 import { isOpen, addTasks, nextIntentionId, linkIntention } from "./tasks.js";
 import { careerSuggestions } from "./career/sync.js";
 import { careerPullHtml } from "./career/pull.js";
-import { taskListHtml, wireTaskList } from "./tasklist.js";
+import { allTasksModel, allTasksHtml, allTasksStripHtml, wireAllTasks } from "./alltasks.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) =>
@@ -110,7 +110,6 @@ export async function renderMonthView(store, S, renderApp) {
   const master = editable ? await store.getTasks() : { tasks: [] };
   const intentTexts = new Set(intentions.map((it) => it.intention.trim().toLowerCase()));
   const intentIds = new Set(intentions.map((it) => it.id).filter(Boolean));
-  const openList = master.tasks.filter((t) => isOpen(t) && !intentIds.has(t.id) && !(t.intentionId && intentIds.has(t.intentionId)) && !intentTexts.has(t.task.trim().toLowerCase()));
 
   // "From your career plan": open actions due this month or overdue, not yet a master
   // task or an intention, not dismissed for this month.
@@ -123,8 +122,18 @@ export async function renderMonthView(store, S, renderApp) {
       })
     : [];
 
-  // ① Plan · ② How it's going · ③ Review — same three steps as Week and Today.
+  // All your tasks: every open task (and career actions due this month), marked when it's
+  // already in the month or on this week's board.
   const today = todayISO();
+  const mon = monthName(year, monthNum).split(" ")[0];
+  const weekIds = editable ? new Set(((await store.getWeek(mondayOf(today))).tasks || []).map((t) => t.id)) : new Set();
+  const inMonth = (t) => intentIds.has(t.id) || (!!t.intentionId && intentIds.has(t.intentionId)) || intentTexts.has(t.task.trim().toLowerCase());
+  const tasksModel = editable
+    ? allTasksModel({ tasks: master.tasks.filter(isOpen), careerPull, inMonth, weekIds, today, monthStart: `${monthKey}-01`, monthEnd: `${monthKey}-${String(daysInMonth(year, monthNum)).padStart(2, "0")}` })
+    : null;
+  const allTasks = tasksModel ? allTasksHtml(tasksModel, S, { mon }) : "";
+
+  // ① Plan · ② How it's going · ③ Review — same three steps as Week and Today.
   const planned = !!monthDoc.plannedAt || intentions.length > 0 || !!(monthDoc.sprintTheme || "").trim();
   const reviewed = !!monthDoc.review?.completedAt;
   const endish = Number(today.slice(8)) >= daysInMonth(year, monthNum) - 2 && monthKey === realKey;
@@ -172,12 +181,12 @@ export async function renderMonthView(store, S, renderApp) {
     </section>
     <section class="blk">
       <h2>Intentions <span class="count">${total || ""}</span></h2>
-      ${editable ? `<p class="fldnote" style="margin:-6px 0 10px">Write one per category, or pick from your task list below.</p>` : ""}
+      ${editable ? `<p class="fldnote" style="margin:-6px 0 10px">Write one per category, or tap <b>+ ${esc(mon)}</b> on a task in All your tasks below.</p>` : ""}
       ${Object.entries(PILLARS)
-        .map(([key, label]) => intentionGroupHtml(key, label, intentions, editable, "plan", careerPull))
+        .map(([key, label]) => intentionGroupHtml(key, label, intentions, editable, "plan"))
         .join("")}
     </section>
-    ${editable ? taskListHtml(openList, (S.monthListOpen ||= new Set()), { addLabel: "+ Intention", addTitle: "Add as this month's intention", daySelect: false, emptyText: "Every open task is already an intention this month." }) : ""}
+    ${allTasks}
     <section class="blk">
       <h2>Key dates</h2>
       <div class="card">
@@ -214,6 +223,7 @@ export async function renderMonthView(store, S, renderApp) {
       }
       ${editable ? `<div class="btnrow"><button class="btn sm" data-step="plan">Edit the plan</button></div>` : ""}
     </section>
+    ${allTasks}
     ${started ? monthGlanceHtml(weeks, false) : ""}
     <details class="moredetail">
       <summary>More detail — stats, weekly HPH, pillar health, calendar, key dates</summary>
@@ -264,6 +274,7 @@ export async function renderMonthView(store, S, renderApp) {
       </div>
       ${monthKey !== realKey ? `<button class="btn sm" id="jumpthismonth">This month</button>` : ""}
     </div>
+    ${tasksModel ? allTasksStripHtml(tasksModel, mon) : ""}
     ${stepperHtml(
       [
         { key: "plan", label: "Plan", note: planned ? "done" : isPast ? "" : "start here", done: planned },
@@ -275,7 +286,7 @@ export async function renderMonthView(store, S, renderApp) {
     <div class="stepbody">${step === "plan" ? planStep : step === "review" ? reviewStep : progressStep}</div>`;
 
   wireMonthReview(reviewCtx);
-  wireMonth(store, S, renderApp, monthKey, monthDoc, editable, master, careerPull);
+  wireMonth(store, S, renderApp, monthKey, monthDoc, editable, master, careerPull, tasksModel, mon);
 }
 
 function intentionGroupHtml(key, label, intentions, editable, mode = "plan", careerPull = []) {
@@ -400,7 +411,7 @@ function calendarGrid(year, month, daysMap) {
     </div>`;
 }
 
-function wireMonth(store, S, renderApp, monthKey, monthDoc, editable, master, careerPull = []) {
+function wireMonth(store, S, renderApp, monthKey, monthDoc, editable, master, careerPull = [], tasksModel = null, mon = "") {
   $("#prevmonth")?.addEventListener("click", () => {
     S.month = addMonths(monthKey, -1);
     S.monthReviewEditing = false;
@@ -553,13 +564,10 @@ function wireMonth(store, S, renderApp, monthKey, monthDoc, editable, master, ca
     });
   });
 
-  // Your task list (js/tasklist.js): + Intention adds it to this month's intentions.
-  wireTaskList({
-    store,
-    open: S.monthListOpen,
-    mById: new Map((master?.tasks || []).map((t) => [t.id, t])),
-    renderApp,
-    onAdd: async (t) => {
+  // All your tasks (js/alltasks.js): + <Month> makes the task one of the month's intentions.
+  if (tasksModel) wireAllTasks({
+    store, S, renderApp, model: tasksModel, mon,
+    addToMonth: async (t) => {
       // A career task's intention uses the action id; any other gets I{YYYYMM}-{N} and the
       // task is linked to it, so the intention follows the task's status.
       const id = /^CA\d{8}-\d+$/.test(t.id) ? t.id : nextIntentionId(monthKey, monthDoc.intentions);
@@ -567,9 +575,14 @@ function wireMonth(store, S, renderApp, monthKey, monthDoc, editable, master, ca
       monthDoc.intentions = intentions;
       const ok = await saveIntentions(intentions);
       if (ok) await linkIntention(store, t.id, id);
-      if (ok) flash("Added as an intention.");
-      return ok;
+      return !!ok;
     },
+    dismissPlan: async (id) => {
+      const dismissedCareer = [...(monthDoc.dismissedCareer || []), id];
+      monthDoc.dismissedCareer = dismissedCareer;
+      return !!(await store.saveMonth(monthKey, { dismissedCareer }, true, `life-os: month-plan ${monthKey}`));
+    },
+    goCareer: () => { S.view = "career"; S.careerStep = "plan"; renderApp(); window.scrollTo(0, 0); },
   });
 
   // From your career plan: + Intention (id = action id), + Add as task (master task with

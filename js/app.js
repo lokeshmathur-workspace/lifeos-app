@@ -550,6 +550,9 @@ async function planningForm(dateISO, doc, monthDoc, weekDoc) {
   }
   S.picked = new Set(preIds.filter((id) => isOpen(byId.get(id)) || (doc.morning?.top3 || []).some((t) => t.id === id)));
   const weekDay = new Map((weekDoc.tasks || []).filter((t) => t.assignedDay).map((t) => [t.id, t.assignedDay]));
+  // Tasks you added to this month (Month → All your tasks) are tagged "this month".
+  const monthIds = new Set((((await S.store.getMonth(monthKeyOf(dateISO)).catch(() => null)) || {}).intentions || []).map((it) => it.id).filter(Boolean));
+  for (const t of master.tasks) if (!weekDay.has(t.id) && (monthIds.has(t.id) || (t.intentionId && monthIds.has(t.intentionId)))) weekDay.set(t.id, "month");
   const m = doc.morning || {};
   const challenge = [m.potentialChallenge, m.challengePlan].filter(Boolean).join(" — ");
   // From your career plan: open actions due in the next 7 days or overdue, not yet tasks.
@@ -597,7 +600,7 @@ function todayPinHtml(master) {
 }
 
 function catRowHtml(t, weekDay) {
-  const tag = t.due ? `due ${shortDue(t.due)}` : weekDay.get(t.id) ? `week: ${weekDay.get(t.id)}` : "";
+  const wd = weekDay.get(t.id), tag = t.due ? `due ${shortDue(t.due)}` : wd === "month" ? "this month" : wd ? `week: ${wd}` : "";
   return `
     <label class="catrow" data-id="${esc(t.id)}">
       <input type="checkbox" class="pick" value="${esc(t.id)}" ${S.picked.has(t.id) ? "checked" : ""}>
