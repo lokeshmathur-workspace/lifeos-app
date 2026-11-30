@@ -451,6 +451,35 @@ function thanksStep(D, C, M) {
     <div class="fm-gcards">${to.map(card).join("")}</div>`;
 }
 
+// A starting script for the latest thing logged to work on, matched to the child's age, until the
+// coach drafts a tailored one (Mode R). Everything in it is editable.
+function starterTalk(k, C, concern, value, win) {
+  const n = k.name, names = ["lokesh", "archana", ...C.kids.map((x) => x.id)].map((x) => C.name(x)).filter(Boolean);
+  let c = String(concern || "").trim().replace(/[.!\s]+$/, "");
+  if (/^[A-Z][a-z]/.test(c) && !names.some((x) => c.startsWith(x))) c = c[0].toLowerCase() + c.slice(1); // "Phone…" → "phone…", not names or "PE"
+  const v = value ? value.toLowerCase() : "";
+  if (stageOf(k) === "teen") return {
+    opens: ["“Got ten minutes on the drive later? Nothing's wrong; I just want to hear how things are going.”", "“Can I ask you about something I noticed this week? I'd like to hear your side first.”", `“I've noticed ${c}. What's going on for you around then?”`],
+    script: [
+      { step: "Pick the moment", say: `Side by side and in private: a drive or a walk with ${n}. Not right before bed, and not when either of you is upset.` },
+      { step: "Start with connection", say: win ? `Start with a real strength from this week (“${win.replace(/[.\s]+$/, "")}”): say what you saw and why it mattered.` : `Start with something real you appreciate about ${n} this week, said specifically.` },
+      { step: "Describe, don't label", say: `“I've noticed something this week: ${c}.” Just what happened; no “always”, “never” or labels.` },
+      { step: `Ask ${n}'s side first, and listen`, say: "“What's going on for you around that?” Then say back what you heard before you answer." },
+      { step: "Share your concern once", say: v ? `One or two sentences on why it matters, tied to ${v}: “We care about this because…”` : `One or two sentences on why it matters (sleep, health, school, fairness), tied to something ${n} cares about.` },
+      { step: "Solve it together", say: `“What would make this easier?” Let ${n} suggest first; offer one idea only if they're stuck.` },
+      { step: "Agree and follow up", say: "Agree one small step to try this week, put it in Our plan, and check in at the next Growing Together." }],
+    avoid: `lecturing, labels, comparing ${n} with a sibling or friends, bringing it up in front of others, or deciding the rule before ${n} has spoken.` };
+  return {
+    opens: ["“I can see that's hard. Let's do it together.”", "“What can you do instead? Show me.”", "“Let's practise that, just you and me.”"],
+    script: [
+      { step: "In the moment, calm and close", say: `Get down to ${n}'s level: a hand on the shoulder, calm voice, short sentences.` },
+      { step: "Name the feeling", say: "“You're upset. That's hard.” Name the feeling before the limit." },
+      { step: "Say what to do instead", say: `About “${c}”: say the limit in a few words, then exactly what to do instead (not just what not to do).` },
+      { step: "Practise when it's calm", say: `Later, when everyone's calm, practise the right way as a two-minute game${v ? ` (that's ${v})` : ""}.` },
+      { step: `Catch ${n} doing it`, say: `The moment ${n} gets it right, praise the effort by name, right away${v ? `: “That was ${v}!”` : "."}` }],
+    avoid: `long explanations, “why did you do that?” (${n} can't answer it yet), and taking things away without showing what to do instead.` };
+}
+
 const obsItem = (o, C, me, kid) => `<li><span>${esc(o.note || o.trait)}</span><span class="by">${o.trait && o.note ? `${esc(o.trait)} · ` : ""}${esc(C.name(o.by))}${o.by === me ? `<button type="button" class="fm-x" data-act="kobsdel" data-kid="${kid}" data-id="${o.id}" aria-label="Remove">×</button>` : ""}</span></li>`;
 
 function kidsStep(D, C, M) {
@@ -459,6 +488,16 @@ function kidsStep(D, C, M) {
   for (const k of named) { // a new draft from the coach replaces the script it drafted before
     const d = (dr[k.id] = dr[k.id] || { callOut: "", trait: "", plan: "", opener: "", script: [], coachAt: null }), cs = ck[k.id]?.workOn?.script;
     if (coach && d.coachAt !== coach.draftedAt) { if (cs?.length) d.script = cs.map((x) => ({ step: x.step || "", say: x.say || "" })); d.coachAt = coach.draftedAt; }
+    // No coach draft for this child: a starting script for the latest concern, refreshed when a new
+    // one is logged, as long as it hasn't been edited.
+    const w = kidWeek(D, C, k), g = w.grows.at(-1);
+    if (!ck[k.id]?.workOn && g) {
+      const key = `${g.id}|${d.trait}`;
+      if (d.tmplKey !== key && (!d.script.length || JSON.stringify(d.script) === d.tmpl)) {
+        const t = starterTalk(k, C, g.note || g.trait, d.trait, w.glows.at(-1)?.note);
+        d.script = t.script; d.tmpl = JSON.stringify(t.script); d.tmplKey = key;
+      }
+    }
   }
   const tog = `<div class="fm-tog2" role="group" aria-label="Part"><button type="button" class="g" data-act="khalf" data-v="g" aria-pressed="${half === "g"}">1 · Wins</button><button type="button" class="w" data-act="khalf" data-v="w" aria-pressed="${half === "w"}">2 · Work on</button></div>`;
   const run = F.run?.kind === "kids" ? F.run : null;
@@ -470,7 +509,8 @@ function kidsStep(D, C, M) {
         ${says.length ? `<div class="fm-sugg">${says.map((s) => `<button type="button" data-act="usesay">${esc(s)}</button>`).join("")}</div>` : ""}
         <textarea class="fm-bigbox sm fm-grow" rows="2" data-kt="callOut" data-keep="co:${k.id}" placeholder="${teen ? "e.g. On the drive: “I noticed how you helped your teammate.”" : "e.g. At bedtime: “You were so patient waiting for your turn today.”"}">${esc(d.callOut)}</textarea></div></section>`; };
   const workCard = (k) => {
-    const w = kidWeek(D, C, k), d = dr[k.id], st = stageOf(k), prev = planOf(D, k.id, M.next, true), cw = ck[k.id]?.workOn, hopes = hopesOf(D, k.id);
+    const w = kidWeek(D, C, k), d = dr[k.id], st = stageOf(k), prev = planOf(D, k.id, M.next, true), hopes = hopesOf(D, k.id);
+    const coachW = ck[k.id]?.workOn, g = w.grows.at(-1), cw = coachW || (g ? starterTalk(k, C, g.note || g.trait, d.trait, w.glows.at(-1)?.note) : null);
     const opts = [...new Set([...hopes, ...valueGroups(D).flatMap(([, l]) => l), ...(d.trait ? [d.trait] : [])])];
     return `<section class="fm-gcard fm-kidtalk" data-kid="${k.id}"><h3 class="fm-gname">${avatar(C, k.id)}${esc(k.name)}</h3>
       ${prev ? `<div class="fm-lastline"><span><b>Last time:</b> ${esc(prev.workOn.plan || prev.workOn.opener || prev.workOn.trait)}</span>
@@ -478,20 +518,19 @@ function kidsStep(D, C, M) {
       ${w.grows.length ? `<ul class="fm-glines grow">${w.grows.map((o) => obsItem(o, C, F.me, k.id)).join("")}</ul>` : `<p class="sub">Nothing logged to work on with ${esc(k.name)}. Add one, or skip.</p>`}
       ${bigBox(`grow:${k.id}`, `Something to work on with ${k.name}?`, "grow", `data-kid="${k.id}"`, 2)}
       <label class="fm-kline"><span class="sub">Value</span><select data-kt="trait" data-keep="tr:${k.id}"><option value="">Choose…</option>${opts.map((v) => `<option${v === d.trait ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
-      <div class="fm-coach"><div class="ch"><b>How we'll say it</b>${cw ? `<span class="src">Drafted by your coach from what you logged · edit freely</span>` : ""}</div>
+      <div class="fm-coach"><div class="ch"><b>How we'll say it</b>${coachW ? `<span class="src">Drafted by your coach from what you logged · edit freely</span>` : cw ? `<span class="src">A starting script for “${esc((g.note || g.trait).slice(0, 80))}”, for ${esc(k.name)}'s age · edit freely</span>` : ""}</div>
         ${cw ? `${cw.about ? `<p class="fm-about">${esc(cw.about)}</p>` : ""}${cw.opens?.length ? `<span class="fm-subk">Ways to open · tap one to use it</span><div class="fm-sugg">${cw.opens.map((s) => `<button type="button" data-act="useopen" class="${s === d.opener ? "used" : ""}">${esc(s)}</button>`).join("")}</div>` : ""}`
-          : coach ? `<p class="sub">No draft for ${esc(k.name)} this week: nothing was logged to work on.</p>` : ""}
+          : `<p class="sub">Add something to work on above and a script for it shows here.</p>`}
         <span class="fm-subk">Your opening line</span><textarea class="fm-opener fm-grow" rows="2" data-kt="opener" data-keep="op:${k.id}" placeholder="${cw ? "Tap a way to open above, or write your own." : "How you'll start, in your own words."}">${esc(d.opener)}</textarea>
         ${d.script.length ? `<span class="fm-subk">The script</span><ol class="fm-script">${d.script.map((x, i) => `<li><span class="h">${esc(x.step)}</span><textarea class="fm-grow" rows="2" data-kts="${i}" data-keep="sc:${k.id}:${i}">${esc(x.say)}</textarea></li>`).join("")}</ol>` : ""}
         ${cw?.avoid ? `<div class="fm-avoid"><b>Avoid:</b> ${esc(cw.avoid)}</div>` : ""}
-        <div class="fm-tools">${cw && !run ? `<button type="button" class="fm-btn sm" data-act="kdraft" data-kid="${k.id}">↻ Another version</button><button type="button" class="fm-btn sm" data-act="kdraft" data-kid="${k.id}" data-note="shorter">Shorter</button>` : ""}${d.opener || d.script.length ? `<button type="button" class="fm-btn sm" data-act="kcopy" data-kid="${k.id}">Copy</button>` : ""}</div>
+        <div class="fm-tools">${coachW && !run ? `<button type="button" class="fm-btn sm" data-act="kdraft" data-kid="${k.id}">↻ Another version</button><button type="button" class="fm-btn sm" data-act="kdraft" data-kid="${k.id}" data-note="shorter">Shorter</button>` : cw && !run ? `<button type="button" class="fm-btn sm" data-act="kdraft" data-kid="${k.id}">Tailor it with your coach (2–4 min)</button>` : ""}${d.opener || d.script.length ? `<button type="button" class="fm-btn sm" data-act="kcopy" data-kid="${k.id}">Copy</button>` : ""}</div>
       </div>
       <span class="fm-subk">Our plan</span><textarea class="fm-bigbox fm-grow" rows="3" data-kt="plan" data-keep="pl:${k.id}" placeholder="${st === "teen" ? `e.g. ${esc(C.name("lokesh"))} talks with ${esc(k.name)} on Tuesday; agree a phone-down time together; check in Sunday.` : `e.g. Turn-taking game with a timer after dinner, Mon, Wed and Fri.`}">${esc(d.plan)}</textarea>
-      ${cw ? "" : `<details class="fm-more fm-tips"><summary>${st === "teen" ? "How to have the talk" : "What works at this age"}</summary><dl>${KID_TIPS[st].map(([h, t]) => `<dt>${h}</dt><dd>${t}</dd>`).join("")}</dl></details>`}
     </section>`;
   };
   const coachBar = half !== "w" ? "" : run ? `<p class="sub fam-run">Your coach is drafting how to say it… usually 2–4 minutes. ${run.url ? `<a href="${esc(run.url)}" target="_blank" rel="noopener">View run</a> · ` : ""}<button class="fm-link" data-act="reload">Check now</button></p>`
-    : coach ? "" : `<div class="fm-coachask"><p>Your coach can draft ways to open, a step-by-step script and what to avoid for each child, from what you logged and matched to their age.</p><button type="button" class="fm-btn pri" data-act="kdraft">Draft them now (2–4 min)</button></div>`;
+    : coach ? "" : `<div class="fm-coachask"><p>Each child's script below starts from what you logged. Your coach can tailor them: ways to open, the script and what to avoid, in a few minutes.</p><button type="button" class="fm-btn pri" data-act="kdraft">Tailor them now (2–4 min)</button></div>`;
   return `${tog}${coachBar}<div class="fm-gcards two">${named.map(half === "g" ? winCard : workCard).join("")}</div>
     <p class="fm-hint">${half === "g" ? "Be specific about what they did, and say it soon. Then tap 2 · Work on." : "One thing each. No shaming, no comparing."}</p>`;
 }
@@ -502,7 +541,7 @@ function planStep(D, C, M) {
   const acts = (D.home?.activities || []).filter((a) => a.date && days.includes(a.date) && a.status !== "skipped").sort((a, b) => ((a.time || "") < (b.time || "") ? -1 : 1));
   const fors = [["family", "Family"], ["us", "Us"], ...named.map((k) => [k.id, k.name])], forSel = F.plFor || "family";
   const edge = (a) => (a.for === "us" ? "#B0434A" : a.for && a.for !== "family" ? AV_COLORS[(2 + named.findIndex((k) => k.id === a.for)) % AV_COLORS.length] : "var(--fam)");
-  const ev = (a) => `<li class="fm-ev${a.calendarAt ? " cal" : ""}" style="border-left-color:${edge(a)}"><span class="t">${[timeLabel(a.time), a.for === "us" ? "us" : a.for && a.for !== "family" ? C.name(a.for) : "family"].filter(Boolean).map(esc).join(" · ")}</span><b>${esc(a.what)}</b><button type="button" class="fm-x" data-act="actdel" data-id="${a.id}" aria-label="Remove ${esc(a.what)}">×</button></li>`;
+  const ev = (a) => `<li class="fm-ev${a.calendarAt ? " cal" : ""}" style="border-left-color:${edge(a)}"><span class="t">${[timeLabel(a.time), a.for === "us" ? `${C.name("lokesh")} & ${C.name("archana")}` : a.for && a.for !== "family" ? C.name(a.for) : "family"].filter(Boolean).map(esc).join(" · ")}</span><b>${esc(a.what)}</b><button type="button" class="fm-x" data-act="actdel" data-id="${a.id}" aria-label="Remove ${esc(a.what)}">×</button></li>`;
   const toCal = acts.filter((a) => a.status === "planned" && !a.calendarAt).length;
   return `<div class="fm-ideas">${ACT_IDEAS.concat("Date night").map((x) => `<button type="button" class="fm-vchip" data-act="plidea" data-v="${esc(x)}">${esc(x)}</button>`).join("")}</div>
     <div class="fm-weekgrid">${days.map((d) => { const list = acts.filter((a) => a.date === d), we = [0, 6].includes(wkday(d));
@@ -538,7 +577,7 @@ function walk(D, C) {
   else if (key === "one") {
     const issues = ((R.growing || {})[M.next] || {}).issues || [];
     body = `${issues.length ? issues.map((x) => `<p class="fm-issue big">“${esc(x.text)}”<span class="sub"> ${esc(C.name(x.by))}, ${fmtD(x.date)}</span></p>`).join("") + (issues.length > 1 ? `<p class="sub">Pick one for today; the other can wait a week.</p>` : "") : `<p class="fm-fsub">Nothing raised this week. Anything now?</p>`}
-      <div class="fam-form"><input name="issue" placeholder="Something on your mind?"><button class="fm-btn sm" data-act="raiseissue">Add</button></div>
+      ${bigBox("one:issue", "Something on your mind? Say it plainly, e.g. Mornings feel rushed and we snap at each other.", "issue")}
       <p class="fm-hint">One topic. Understand each other first; solve second.</p>`;
   } else if (key === "wrap") {
     const rv = (D.reviews || []).find((r) => r.weekStart === C.week), n = rv?.notes || {};
@@ -559,16 +598,18 @@ function walk(D, C) {
 // What's typed in the Enter-to-add boxes (thank-yous, wins, things to work on, the week's plan),
 // saved in one write per file. Boxes are cleared first so a redraw doesn't bring the text back.
 async function addEntries(els) {
-  const F = ctx.S.fam, today = todayISO(), th = [], obs = [], undo = [];
+  const F = ctx.S.fam, today = todayISO(), th = [], obs = [], issues = [], undo = [];
   let plan = false;
   for (const el of els) {
     const text = el.value.trim(), type = el.dataset.enter; if (!text) continue;
     if (type === "plan") { plan = true; continue; }
     undo.push([el, el.value]); el.value = "";
-    if (type === "thanks") th.push({ id: newId(), date: today, from: F.thFrom || F.me, to: el.dataset.to, text });
+    if (type === "issue") issues.push({ id: newId(), by: F.me, date: today, text });
+    else if (type === "thanks") th.push({ id: newId(), date: today, from: F.thFrom || F.me, to: el.dataset.to, text });
     else obs.push([el.dataset.kid, { id: newId(), date: today, by: F.me, trait: "", type: type === "win" ? "encourage" : "correct", note: text }]);
   }
   try {
+    if (issues.length) { const M = meetDates(data(), today); await ctx.store.update(FILES.rel[0], FILES.rel[1], (r) => { const g = { ...(r.growing || {}) }, cur = { plans: [], issues: [], ...(g[M.next] || {}) }; g[M.next] = { ...cur, issues: [...cur.issues, ...issues] }; return { ...r, growing: g }; }, "family: growing together: on my mind"); }
     if (th.length) await ctx.store.update(FILES.rel[0], FILES.rel[1], (r) => ({ ...r, appreciation: [...(r.appreciation || []), ...th] }), `family: ${th.length > 1 ? `${th.length} thank-yous` : "appreciation"}`);
     if (obs.length) await ctx.store.update(FILES.kids[0], FILES.kids[1], (k) => { for (const [who, o] of obs) { k[who] = k[who] || { appointments: [], goals: [], observations: [] }; k[who].observations = [...(k[who].observations || []), o]; } return k; },
       `family: ${obs.map(([who, o]) => `${who} ${GLOW[o.type].toLowerCase()}`).join(", ")}`);
@@ -590,7 +631,7 @@ async function planAdd() {
 }
 
 // The week's activities as an .ics file (floating local times; all-day without a time). Kids'
-// appointments are prefixed with their name, as the Outlook links do.
+// appointments carry their name in front, and "just us" ones both of yours, as the Outlook links do.
 function weekIcs(acts, C) {
   const pad = (n) => String(n).padStart(2, "0"), d8 = (iso) => iso.replace(/-/g, "");
   const tx = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
@@ -601,7 +642,7 @@ function weekIcs(acts, C) {
     L.push("BEGIN:VEVENT", `UID:${a.id}@family-dashboard`, `DTSTAMP:${stamp}`);
     if (a.time) { const [h, m] = a.time.split(":").map(Number); L.push(`DTSTART:${d8(a.date)}T${pad(h)}${pad(m)}00`, `DTEND:${d8(a.date)}T${h + 2 > 23 ? "235900" : `${pad(h + 2)}${pad(m)}00`}`); }
     else L.push(`DTSTART;VALUE=DATE:${d8(a.date)}`, `DTEND;VALUE=DATE:${d8(addDays(a.date, 1))}`);
-    L.push(`SUMMARY:${tx(a.for && !["family", "us"].includes(a.for) ? `${C.name(a.for)}: ${a.what}` : a.what)}`);
+    L.push(`SUMMARY:${tx(calTitle(a, C))}`);
     if (a.where) L.push(`LOCATION:${tx(a.where)}`);
     L.push("DESCRIPTION:Planned at Growing Together on our family dashboard.", "END:VEVENT");
   }
@@ -1107,6 +1148,8 @@ function dayChoices(today) {
   const sat = nextDow(today, 6), sun = addDays(sat, 1), lbl = (d, w) => (d === today ? `Today, ${w}` : `${w} ${fmtD(d)}`);
   return [["sat", lbl(sat, "Sat"), sat], ["sun", lbl(sun, "Sun"), sun], ["nsat", `Sat ${fmtD(addDays(sat, 7))}`, addDays(sat, 7)], ["pick", "Pick a date", null], ["someday", "Someday", null]];
 }
+// The calendar title: the kid's name, or both of yours for "just us", in front.
+export const calTitle = (a, C) => (a.for === "us" ? `${C.name("lokesh")} & ${C.name("archana")}: ${a.what}` : a.for && a.for !== "family" ? `${C.name(a.for)}: ${a.what}` : a.what);
 // A new Outlook event, already filled in: you only tap Save (and pick the family calendar).
 export function outlookLink(a) {
   const p = new URLSearchParams({ path: "/calendar/action/compose", rru: "addevent", subject: a.what });
@@ -1121,7 +1164,7 @@ export function outlookLink(a) {
 
 function actRow(a, C, kind) {
   const meta = [timeLabel(a.time), a.where].filter(Boolean).map(esc).join(" · ");
-  const cal = a.date && kind !== "done" ? `<a class="fm-btn sm fm-cal${a.calendarAt ? " added" : ""}" href="${esc(outlookLink(a.for && !["family", "us"].includes(a.for) ? { ...a, what: `${C.name(a.for)}: ${a.what}` } : a))}" target="_blank" rel="noopener" data-act="actcal" data-id="${a.id}">${a.calendarAt ? "In Outlook ✓" : "Add to Outlook"}</a>` : "";
+  const cal = a.date && kind !== "done" ? `<a class="fm-btn sm fm-cal${a.calendarAt ? " added" : ""}" href="${esc(outlookLink({ ...a, what: calTitle(a, C) }))}" target="_blank" rel="noopener" data-act="actcal" data-id="${a.id}">${a.calendarAt ? "In Outlook ✓" : "Add to Outlook"}</a>` : "";
   const actions = kind === "upcoming" ? `${cal}<button class="fm-btn sm fm-donebtn" data-act="actdone" data-id="${a.id}">✓ Done</button>`
     : kind === "missed" ? `<button class="fm-btn sm pri" data-act="actdone" data-id="${a.id}">We did it</button><button class="fm-btn sm" data-act="actskip" data-id="${a.id}">Didn't happen</button>`
     : kind === "idea" ? `<button class="fm-btn sm" data-act="actschedule" data-id="${a.id}">Plan it</button>`
