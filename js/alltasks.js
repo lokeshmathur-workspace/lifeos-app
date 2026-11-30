@@ -12,24 +12,28 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const SHOW = 8; // rows per category before "Show all"
 
 // rows: [{ kind: "task"|"plan", id, text, pillar, due, gate?, source?, inMonth, inWeek, created? }]
-export function allTasksModel({ tasks, careerPull, inMonth, weekIds, today, monthStart, monthEnd }) {
+// planActions: every open career-plan action that isn't a task yet. Those due this month (or
+// overdue, or already in the month) are part of "All tasks"; the rest show under "Career plan".
+export function allTasksModel({ tasks, planActions, dismissed = new Set(), intentIds = new Set(), inMonth, weekIds, today, monthStart, monthEnd }) {
   const rows = [
     ...tasks.map((t) => ({ kind: "task", id: t.id, text: t.task, pillar: t.pillar, due: t.due || "", source: t.source, created: t.created || "", inMonth: inMonth(t), inWeek: weekIds.has(t.id) })),
-    ...careerPull.map((a) => ({ kind: "plan", id: a.id, text: a.title, pillar: a.pillar, due: a.due || "", gate: !!a.gate, source: "career", inMonth: false, inWeek: false })),
+    ...planActions.map((a) => ({ kind: "plan", id: a.id, text: a.title, pillar: a.pillar, due: a.due || "", gate: !!a.gate, source: "career", inMonth: intentIds.has(a.id), inWeek: false, hidden: dismissed.has(a.id) })),
   ];
   for (const r of rows) {
     r.overdue = !!r.due && r.due < today;
     r.dueMonth = !!r.due && r.due <= monthEnd && (r.overdue || r.due >= monthStart);
     r.career = r.pillar === "career" || r.source === "career";
+    r.inAll = r.kind === "task" || ((r.dueMonth || r.inMonth) && !r.hidden);
   }
   const order = (r) => (r.overdue ? `0${r.due}` : r.due ? `1${r.due}` : `2${r.created}`);
   rows.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
   const count = (f) => rows.filter(f).length;
-  return { rows, counts: { all: rows.length, overdue: count((r) => r.overdue), month: count((r) => r.dueMonth), career: count((r) => r.career), notin: count((r) => !r.inMonth), inMonth: count((r) => r.inMonth) } };
+  const all = (f) => count((r) => r.inAll && f(r));
+  return { rows, counts: { all: all(() => true), overdue: all((r) => r.overdue), month: all((r) => r.dueMonth), notin: all((r) => !r.inMonth), inMonth: all((r) => r.inMonth), career: count((r) => r.career), plan: count((r) => r.kind === "plan") } };
 }
 
-const FILTERS = (mon) => [["all", "All"], ["overdue", "Overdue"], ["month", `Due in ${mon}`], ["career", "Career"], ["notin", `Not in ${mon} yet`]];
-const matches = (r, f) => f === "all" || (f === "overdue" && r.overdue) || (f === "month" && r.dueMonth) || (f === "career" && r.career) || (f === "notin" && !r.inMonth);
+const FILTERS = (mon) => [["all", "All tasks"], ["notin", `Not in ${mon} yet`], ["overdue", "Overdue"], ["month", `Due in ${mon}`], ["career", "Career plan"]];
+const FILTER_WORDS = (mon) => ({ notin: `not in ${mon} yet`, overdue: "overdue", month: `due in ${mon}`, career: "career tasks and your whole career plan" });
 
 // The strip under the month's name: how many are open, overdue and in the month; tap to jump.
 export function allTasksStripHtml(model, mon) {
@@ -39,15 +43,16 @@ export function allTasksStripHtml(model, mon) {
     <span class="v"><b>${c.all}</b> open</span>
     ${c.overdue ? `<span class="v late"><b>${c.overdue}</b> overdue</span>` : ""}
     <span class="v"><b>${c.inMonth}</b> in ${esc(mon)}</span>
-    ${c.career ? `<span class="v"><b>${c.career}</b> career</span>` : ""}
-    <span class="go">See all ↓</span></button>`;
+    ${c.notin ? `<span class="v"><b>${c.notin}</b> not in ${esc(mon)} yet</span>` : ""}
+    ${c.plan ? `<span class="v"><b>${c.plan}</b> in your career plan</span>` : ""}
+    <span class="go">See all tasks ↓</span></button>`;
 }
 
 export function allTasksHtml(model, S, { mon, monthEnd }) {
   const f = S.mtFilter || "all", more = (S.mtMore ||= new Set());
   const row = (r) => `
     <div class="mtrow${r.inMonth ? " in" : ""}" data-id="${esc(r.id)}" data-kind="${r.kind}" data-text="${esc(r.text.toLowerCase())}"
-      data-f="${["all", r.overdue && "overdue", r.dueMonth && "month", r.career && "career", !r.inMonth && "notin"].filter(Boolean).join(" ")}">
+      data-f="${[r.inAll && "all", r.inAll && r.overdue && "overdue", r.inAll && r.dueMonth && "month", r.career && "career", r.inAll && !r.inMonth && "notin"].filter(Boolean).join(" ")}">
       ${r.kind === "task" ? `<button type="button" class="mtdone" title="Mark done" aria-label="Mark “${esc(r.text)}” done"></button>` : `<span class="mtdone plan" title="From your career plan" aria-hidden="true"></span>`}
       <div class="mttx"><span class="t">${r.gate ? `<b class="gatechip">Gate</b> ` : ""}${esc(r.text)}</span>
         <span class="meta">${r.due ? `<span class="tag${r.overdue ? " late" : ""}">${r.overdue ? "overdue " : "due "}${esc(shortDue(r.due))}</span>` : ""}${r.kind === "plan" ? `<span class="tag cplan">Career plan</span>` : ""}${r.inWeek ? `<span class="tag wk">This week</span>` : ""}${r.source === "outlook" ? `<span class="tag">Outlook</span>` : ""}</span></div>
@@ -61,7 +66,7 @@ export function allTasksHtml(model, S, { mon, monthEnd }) {
       <div class="mtgh"><span class="pdot" data-p="${key}"></span><b>${esc(label)}</b><span class="tlcount" data-n></span></div>
       <div class="mtrows">${list.map(row).join("")}</div>
       <button type="button" class="mtmore" data-pillar="${key}" hidden></button>
-      ${key === "career" ? `<button type="button" class="mtroad" id="mtroadmap">See the whole career roadmap →</button>` : ""}
+      ${key === "career" ? `${model.counts.plan ? `<button type="button" class="mtroad" data-mtf="career" data-all-plan>Show every action in your career plan (${model.counts.plan})</button>` : ""}<button type="button" class="mtroad" id="mtroadmap">Open the career roadmap →</button>` : ""}
     </div>`;
   }).join("");
   const opt = Object.entries(PILLARS).map(([k, l]) => `<option value="${k}"${k === (S.mtCat || "personal") ? " selected" : ""}>${esc(l)}</option>`).join("");
@@ -78,7 +83,8 @@ export function allTasksHtml(model, S, { mon, monthEnd }) {
           <button type="button" class="btn pri sm" id="mtaddbtn">Add</button>
         </div>
       </div>
-      <div class="mtfilters" role="group" aria-label="Show">${FILTERS(mon).map(([k, l]) => `<button type="button" data-mtf="${k}" aria-pressed="${k === f}">${esc(l)} <span>${model.counts[k]}</span></button>`).join("")}</div>
+      <div class="mtfilters" role="group" aria-label="Show">${FILTERS(mon).map(([k, l]) => `<button type="button" data-mtf="${k}" aria-pressed="${k === f}">${esc(l)} <span>${k === "career" ? model.counts.career : model.counts[k]}</span></button>`).join("")}</div>
+      <p class="mtshowing" id="mtshowing" hidden><span></span> <button type="button" class="mtshowall">Show all tasks</button></p>
       ${model.rows.length > 6 ? `<input type="search" id="mtsearch" class="tlsearch" placeholder="Search your tasks…" autocomplete="off" value="${esc(S.mtQ || "")}">` : ""}
       <div class="mtgroups">${groups}</div>
       <p class="empty" id="mtempty" hidden>Nothing here.</p>
@@ -87,7 +93,7 @@ export function allTasksHtml(model, S, { mon, monthEnd }) {
 }
 
 // Filter + search + "Show all", in place (no redraw).
-function applyView(S) {
+function applyView(S, model, mon) {
   const f = S.mtFilter || "all", q = (S.mtQ || "").trim().toLowerCase(), more = (S.mtMore ||= new Set());
   let any = 0;
   document.querySelectorAll("#alltasks .mtgroup").forEach((g) => {
@@ -95,7 +101,10 @@ function applyView(S) {
     const all = q || f !== "all" || more.has(g.dataset.pillar);
     g.querySelectorAll(".mtrow").forEach((r) => { r.hidden = true; });
     rows.forEach((r, i) => { r.hidden = !all && i >= SHOW; });
-    g.hidden = !rows.length;
+    // Career stays in view with its "every action in your career plan" link, even with nothing due.
+    const planLink = g.dataset.pillar === "career" && f === "all" && !q && model.counts.plan > 0;
+    g.hidden = !rows.length && !planLink;
+    g.classList.toggle("onlylink", !rows.length && planLink);
     g.querySelector("[data-n]").textContent = String(rows.length);
     const btn = g.querySelector(".mtmore");
     btn.hidden = all || rows.length <= SHOW;
@@ -104,29 +113,43 @@ function applyView(S) {
   });
   const e = $("#mtempty");
   if (e) { e.hidden = !!any; e.textContent = q ? "No tasks match." : "Nothing here."; }
+  // Say plainly when the list is narrowed, with the way back to everything.
+  const sh = $("#mtshowing");
+  if (sh) {
+    sh.hidden = f === "all" && !q;
+    sh.querySelector("span").textContent = q ? `Showing ${any} matching “${S.mtQ.trim()}”.` : `Showing ${any}: ${FILTER_WORDS(mon)[f] || ""}.`;
+    sh.querySelector("button").textContent = `Show all ${model.counts.all} tasks`;
+  }
+  document.querySelectorAll("#alltasks .mtfilters [data-mtf]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mtf === f)));
 }
 
 // ctx: { store, S, renderApp, model, mon, addToMonth(task) → Promise<bool>, dismissPlan(id) → Promise<bool>, goCareer() }
 export function wireAllTasks({ store, S, renderApp, model, mon, addToMonth, dismissPlan, goCareer }) {
   const box = $("#alltasks");
+  const showAll = () => { S.mtFilter = "all"; S.mtQ = ""; const q = $("#mtsearch"); if (q) q.value = ""; applyView(S, model, mon); };
+  // See all tasks: always everything (no filter, no search), from any step.
   $("#mtjump")?.addEventListener("click", () => {
+    S.mtFilter = "all"; S.mtQ = "";
     if (!box) { S.monthStep = "progress"; S.mtScroll = true; return renderApp(); }
+    showAll();
     box.scrollIntoView({ behavior: "smooth", block: "start" });
   });
   if (!box) return;
   if (S.mtScroll) { S.mtScroll = false; box.scrollIntoView({ block: "start" }); }
-  applyView(S);
+  applyView(S, model, mon);
+  box.querySelector(".mtshowall")?.addEventListener("click", showAll);
   const err = (m) => { const e = $("#mterr"); e.textContent = m; e.hidden = false; };
   // Redraw, keeping the list at the same place on screen.
   const redraw = async () => { const before = $("#alltasks")?.getBoundingClientRect().top; await renderApp(); const after = $("#alltasks")?.getBoundingClientRect().top; if (before != null && after != null) window.scrollBy(0, after - before); };
 
   box.querySelectorAll("[data-mtf]").forEach((b) => b.addEventListener("click", () => {
     S.mtFilter = b.dataset.mtf;
-    box.querySelectorAll("[data-mtf]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-    applyView(S);
+    applyView(S, model, mon);
+    if (b.dataset.allPlan !== undefined) S.mtMore.add("career");
+    if (b.dataset.allPlan !== undefined) { applyView(S, model, mon); box.querySelector('.mtgroup[data-pillar="career"]')?.scrollIntoView({ behavior: "smooth", block: "start" }); }
   }));
-  $("#mtsearch")?.addEventListener("input", (e) => { S.mtQ = e.target.value; applyView(S); });
-  box.querySelectorAll(".mtmore").forEach((b) => b.addEventListener("click", () => { S.mtMore.add(b.dataset.pillar); applyView(S); }));
+  $("#mtsearch")?.addEventListener("input", (e) => { S.mtQ = e.target.value; applyView(S, model, mon); });
+  box.querySelectorAll(".mtmore").forEach((b) => b.addEventListener("click", () => { S.mtMore.add(b.dataset.pillar); applyView(S, model, mon); }));
   $("#mtroadmap")?.addEventListener("click", goCareer);
   $("#mtcat")?.addEventListener("change", (e) => { S.mtCat = e.target.value; });
   $("#mtinmonth")?.addEventListener("change", (e) => { S.mtInMonth = e.target.checked; });

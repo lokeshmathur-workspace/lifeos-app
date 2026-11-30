@@ -129,7 +129,11 @@ export async function renderMonthView(store, S, renderApp) {
   const weekIds = editable ? new Set(((await store.getWeek(mondayOf(today))).tasks || []).map((t) => t.id)) : new Set();
   const inMonth = (t) => intentIds.has(t.id) || (!!t.intentionId && intentIds.has(t.intentionId)) || intentTexts.has(t.task.trim().toLowerCase());
   const tasksModel = editable
-    ? allTasksModel({ tasks: master.tasks.filter(isOpen), careerPull, inMonth, weekIds, today, monthStart: `${monthKey}-01`, monthEnd: `${monthKey}-${String(daysInMonth(year, monthNum)).padStart(2, "0")}` })
+    ? allTasksModel({
+        tasks: master.tasks.filter(isOpen),
+        planActions: (plan?.actions || []).filter((a) => ["not_started", "in_progress"].includes(a.status) && !master.tasks.some((t) => t.id === a.id)),
+        dismissed: new Set(monthDoc.dismissedCareer || []), intentIds, inMonth, weekIds, today,
+        monthStart: `${monthKey}-01`, monthEnd: `${monthKey}-${String(daysInMonth(year, monthNum)).padStart(2, "0")}` })
     : null;
   const allTasks = tasksModel ? allTasksHtml(tasksModel, S, { mon }) : "";
 

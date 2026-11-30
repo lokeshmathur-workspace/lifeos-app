@@ -464,6 +464,10 @@ label.fld > span{
 .mtin{font-size:12.5px;font-weight:600;color:var(--good);white-space:nowrap;padding:5px 2px}
 .mtx{border:0;background:none;color:var(--muted);font:inherit;font-size:16px;line-height:1;padding:3px 5px;cursor:pointer;border-radius:6px}
 .mtx[data-armed="1"]{color:var(--stop);font-size:12px}
+.mtshowing{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:-2px 0 10px;padding:8px 12px;border-radius:9px;background:var(--accent-soft);font-size:13px;color:var(--ink)}
+.mtshowing[hidden]{display:none}
+.mtshowall{border:0;background:none;padding:0;font:inherit;font-weight:700;color:var(--accent);cursor:pointer;text-decoration:underline}
+.mtgroup.onlylink [data-n]{display:none}
 .mtmore,.mtroad{display:block;border:0;background:none;padding:8px 0 2px;font:inherit;font-size:13px;font-weight:700;color:var(--accent);cursor:pointer}
 @media (max-width:560px){.mtrow{flex-wrap:wrap}.mtact{width:100%;justify-content:flex-end;padding-left:30px;box-sizing:border-box}.mtaddopts .btn{margin-left:0;flex:1}}
 @media (max-width:560px){.tlrow{flex-wrap:wrap}.tlact{width:100%;justify-content:flex-end}}
