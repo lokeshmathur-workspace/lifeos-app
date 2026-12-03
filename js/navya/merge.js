@@ -141,13 +141,27 @@ export function buildChanges(data, result, asOf) {
     }
   }
 
-  // ── Screen Time: week + apps + pickups (+ day) from the same batch make one row per device/week
-  const wk = snips.find((x) => x.kind === "screentime.week");
-  const apps = snips.find((x) => x.kind === "screentime.apps");
-  const pick = snips.find((x) => x.kind === "screentime.pickups");
-  const day = snips.filter((x) => x.kind === "screentime.day");
+  // ── Screen Time: week + apps + pickups (+ day) make one row per device/week. A batch can hold
+  // several weeks (e.g. last week and this week), so snips are grouped by their week first; a snip
+  // without a weekStart belongs to the week screen before it.
+  const stGroups = new Map();
+  let lastWeek = null;
+  for (const x of snips) {
+    if (!String(x.kind || "").startsWith("screentime.")) continue;
+    const sunday = (d) => { const t = new Date(d + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() - t.getUTCDay()); return t.toISOString().slice(0, 10); };
+    const ws = x.weekStart || (x.kind === "screentime.day" && x.date ? sunday(x.date) : null)
+      || (x.kind === "screentime.pickups" ? x.days?.[0]?.[0] : null) || lastWeek || null;
+    if (x.kind === "screentime.week") lastWeek = ws;
+    if (!stGroups.has(ws)) stGroups.set(ws, []);
+    stGroups.get(ws).push(x);
+  }
+  for (const [groupWeek, g] of stGroups) {
+  const wk = g.find((x) => x.kind === "screentime.week");
+  const apps = g.find((x) => x.kind === "screentime.apps");
+  const pick = g.find((x) => x.kind === "screentime.pickups");
+  const day = g.filter((x) => x.kind === "screentime.day");
   if (wk || apps || pick) {
-    const weekStart = wk?.weekStart || pick?.days?.[0]?.[0] || null;
+    const weekStart = wk?.weekStart || groupWeek || pick?.days?.[0]?.[0] || null;
     const device = wk?.device || "iPhone";
     const prev = (data.screentime || []).find((x) => x.weekStart === weekStart && x.device === device);
     const social = Object.entries(apps?.appsMin || {}).reduce((s, [n, m]) => s + (appIn(data.goals?.limits?.socialApps, n) ? m : 0), 0);
@@ -170,6 +184,7 @@ export function buildChanges(data, result, asOf) {
         if (i >= 0) docs.screentime[i] = row; else docs.screentime.push(row);
       },
     });
+  }
   }
   // ── letters, reports and emails that aren't a Skyward screen: kept as a short summary
   for (const s of snips.filter((x) => x.kind === "school.document")) {
