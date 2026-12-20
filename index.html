@@ -1644,7 +1644,7 @@ span.fm-vchip{display:inline-block}
 .inv-box.all{border-top:4px solid var(--fam);background:var(--fam-soft);flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px 28px}
 .inv-amt{display:flex;flex-direction:column;gap:2px}.inv-amt b,.inv-big{font-family:"Literata",Georgia,serif;font-weight:600;font-size:30px;line-height:1.15;font-variant-numeric:tabular-nums}
 .inv-box.all .inv-amt b{font-size:34px}
-.inv-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media (max-width:760px){.inv-two{grid-template-columns:1fr}}
+.inv-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.inv-two.one{grid-template-columns:1fr}@media (max-width:760px){.inv-two{grid-template-columns:1fr}}
 .inv-gain{font-size:13.5px;font-weight:700}.inv-gain small{font-weight:600}
 .inv-vs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px;flex:1;min-width:260px;max-width:520px}
 .inv-vs b{display:block;font-size:18px;font-variant-numeric:tabular-nums}.inv-vs span{font-size:11.5px;color:var(--muted)}
@@ -1680,7 +1680,16 @@ span.fm-vchip{display:inline-block}
 .inv-acct-h{display:flex;gap:6px 14px;align-items:center;flex-wrap:wrap;margin-bottom:6px}.inv-own{margin-left:auto;display:flex;gap:6px;align-items:center;font-size:13px;font-weight:600}.inv-own select{width:auto}
 .inv-save{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}.inv-save .sub{flex:1 1 320px}
 .inv-pol{grid-column:1/-1}
-.inv-rules{display:flex;flex-direction:column;gap:10px;margin-top:14px;font-size:14px}.inv-rules label{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.inv-rules{display:flex;flex-direction:column;gap:10px;margin-top:14px;font-size:14px}
+.inv-mgd{display:flex;gap:6px;align-items:center;font-size:13px;font-weight:600;color:var(--fam)}.inv-mgd input{width:auto}
+.inv-emp{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px;font-weight:600;margin:4px 0 6px}.inv-emp input{width:120px}.inv-emp .sub{font-weight:400}
+.inv-rows summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--fam);margin:2px 0 6px}
+.inv-lt{display:flex;flex-direction:column;gap:10px}.inv-ltrow{display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--line);padding-top:8px}
+.inv-ltin{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}.inv-ltin label{display:flex;flex-direction:column;font-size:12px;color:var(--muted);gap:2px}
+.inv-ltin input{width:76px;font:inherit;font-size:13px;padding:5px 6px;border-radius:7px;border:1px solid var(--line-2);background:var(--surface);color:var(--ink)}.inv-ltin input[type=date]{width:auto}
+.inv-ltin span{font-weight:700;font-size:13px;padding-bottom:6px}
+.inv-mgdtile,.inv-td{display:flex;flex-direction:column;gap:8px}.inv-mgdtile p,.inv-td p{margin:0}
+.inv-mrow{display:flex;gap:10px 24px;flex-wrap:wrap}.inv-mrow>div{display:flex;flex-direction:column}.inv-mrow b{font-size:20px;font-variant-numeric:tabular-nums}.inv-rules label{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .inv-rules input[type=number]{width:72px}.inv-rules input[type=text]{width:auto;min-width:200px}.inv-chk input{width:auto}
 </style>
 </head>

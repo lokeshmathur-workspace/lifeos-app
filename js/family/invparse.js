@@ -118,9 +118,16 @@ export function parseFidelity(text, today = isoDay(new Date())) {
   const h = header(rows, ["symbol", /^(current value|quantity)$/]);
   if (!h) throw new Error("Couldn't find Fidelity's positions table. Download it from Portfolio → Positions → Download.");
   const c = { acct: h.at("account name", "account"), sym: h.at("symbol"), desc: h.at("description"), qty: h.at("quantity"), price: h.at("last price"),
-    value: h.at("current value"), cost: h.at("cost basis total", "cost basis"), type: h.at("type") };
+    value: h.at("current value"), cost: h.at("cost basis total", "cost basis"), type: h.at("type"),
+    r1: h.at("1 year"), r3: h.at("3 year"), r5: h.at("5 year"), rating: h.at("morningstar overall rating"), income: h.at("est. annual income") };
   let asOf = today;
-  for (const r of rows) { const m = (r || []).join(" ").match(/date downloaded\s+(\d{1,2})\/(\d{1,2})\/(\d{4})/i); if (m) asOf = `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`; }
+  const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+  for (const r of rows) {
+    const line = (r || []).join(" ");
+    const m = line.match(/date downloaded\s+(\d{1,2})\/(\d{1,2})\/(\d{4})/i), m2 = line.match(/date downloaded\s+([a-z]{3})[a-z]*[- ](\d{1,2})[-, ]+(\d{4})/i);
+    if (m) asOf = `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+    else if (m2 && MON[m2[1].toLowerCase()]) asOf = `${m2[3]}-${String(MON[m2[1].toLowerCase()]).padStart(2, "0")}-${m2[2].padStart(2, "0")}`;
+  }
   const positions = [], warnings = [];
   for (const r of rows.slice(h.i + 1)) {
     if (!r || r.length < 4) continue;
@@ -129,12 +136,15 @@ export function parseFidelity(text, today = isoDay(new Date())) {
     if (/^pending activity/i.test(symRaw) || /^(the data|brokerage services|date downloaded)/i.test(String(r[0] ?? ""))) continue;
     const value = num(r[c.value]);
     if (value == null || value === 0) continue;
-    const symbol = symRaw.replace(/\*+$/, "");
+    // 401(k) plan-only funds have no ticker: they're known by their name
+    const symbol = symRaw.replace(/\*+$/, "") || desc.toUpperCase();
     const cash = /\*\*$/.test(symRaw) || /money market|core position|fdic|^cash$/i.test(desc);
     const qty = cash ? value : num(r[c.qty]), price = cash ? 1 : num(r[c.price]) ?? (qty ? value / qty : null);
     positions.push({ broker: "fidelity", accountName: String(r[c.acct] ?? "").trim() || "Fidelity", symbol, name: desc || symbol,
       kind: cash ? "cash" : fidelityKind(symbol, desc), currency: "USD", country: "US",
-      quantity: round(qty, 4), price: round(price, 4), value: round(value, 2), cost: c.cost >= 0 ? round(num(r[c.cost]), 2) : null, asOf });
+      quantity: round(qty, 4), price: round(price, 4), value: round(value, 2), cost: c.cost >= 0 ? round(num(r[c.cost]), 2) : null, asOf,
+      ...(c.r1 >= 0 && num(r[c.r1]) != null ? { r1y: num(r[c.r1]) } : {}), ...(c.r3 >= 0 && num(r[c.r3]) != null ? { r3y: num(r[c.r3]) } : {}), ...(c.r5 >= 0 && num(r[c.r5]) != null ? { r5y: num(r[c.r5]) } : {}),
+      ...(c.rating >= 0 && /^\d/.test(String(r[c.rating] ?? "").trim()) ? { rating: +String(r[c.rating]).trim()[0] } : {}), ...(c.income >= 0 && num(r[c.income]) ? { income: round(num(r[c.income]), 2) } : {}) });
   }
   if (!positions.length) warnings.push("No holdings found in this file.");
   return { broker: "fidelity", asOf, positions, warnings };
@@ -142,7 +152,9 @@ export function parseFidelity(text, today = isoDay(new Date())) {
 function fidelityKind(sym, desc) {
   if (/\bETF\b|ISHARES|SPDR|SELECT SECTOR/i.test(desc)) return "etf";
   if (/^[0-9A-Z]{9}$/.test(sym) && /\d/.test(sym)) return "fund"; // a CUSIP: 401(k) plan funds
-  if (/FUND|INDEX|ADMIRAL|INSTL|INST |TRUST|FREEDOM|TARGET|PORTFOLIO|CL [A-Z]\b|CLASS/i.test(desc) || /^[A-Z]{4}X$/.test(sym)) return "fund";
+  if (sym === desc.toUpperCase() || / ACCOUNT$| ACCT$|COMMINGLED|STABLE VALUE|BROKERAGELINK/i.test(desc)) return "fund"; // plan-only funds (no ticker)
+  if (/^[A-Z]{4}X$/.test(sym)) return "fund"; // US mutual fund tickers end in X
+  if (/\b(FUND|INDEX|IDX|ADMIRAL|ADM|INSTL|LIFEPATH|FREEDOM 20)\b/i.test(desc) && !/\b(INC|CORP|CORPORATION|COM|LTD|PLC|INCORPORATED)\b/i.test(desc)) return "fund";
   return "stock";
 }
 
@@ -188,17 +200,21 @@ export function classify(p, policy, overrides = {}) {
   const key = p.isin || p.symbol;
   if (overrides[key]) return overrides[key];
   if (policy?.employer && p.symbol?.toUpperCase() === policy.employer.toUpperCase()) return "employer";
+  if (p.kind === "cash") return "cash";
+  // A single company's stock is a stock, whatever its name says ("Target Corp", "Royal Gold",
+  // "Mastercard Incorporated"). Only funds and ETFs are read from their names.
+  if (p.kind === "stock") return p.country === "IN" ? "india" : "us";
   const t = `${p.symbol} ${p.name} ${p.sector || ""}`.toUpperCase();
-  if (p.kind === "cash" || /LIQUID|OVERNIGHT|MONEY MARKET|LIQUIDBEES|CASH RESERVE/.test(t)) return "cash";
+  if (/LIQUID|OVERNIGHT|MONEY MARKET|LIQUIDBEES|CASH RESERVE|FDIC|SWEEP/.test(t)) return "cash";
   if (/GOLD|SILVER|\bSGB/.test(t)) return "other";
-  if (/TARGET|FREEDOM 20|RETIREMENT 20|LIFECYCLE|BALANCED|HYBRID|ALLOCATION|TRGT|MULTI ASSET/.test(t)) return "mixed";
-  if (/BOND|\bAGG\b|TREASUR|TREAS\b|FIXED INC|INCOME FUND|GILT|DEBT|CORPORATE|BANKING (&|AND) PSU|SHORT TERM|SHORT DURATION|DURATION|\bBND\b|\bTIPS\b|CREDIT RISK/.test(t)) return "bond";
+  if (/TARGET|FREEDOM 20|RETIREMENT 20|LIFECYCLE|LIFEPATH|LPATH|TRGT|BALANCED|HYBRID|ALLOCATION|MULTI ASSET|\b20[2-7][05]\b/.test(t)) return "mixed";
+  if (/STABLE VALUE|BOND|\bBD\b|\bAGG\b|TREASUR|TREAS\b|FIXED INC|INCOME FUND|GILT|DEBT|CORPORATE BOND|BANKING (&|AND) PSU|SHORT TERM|SHORT DURATION|DURATION|\bBND\b|\bTIPS\b|CREDIT RISK|PIMCO TOTAL RETURN|TOTAL RETURN BOND/.test(t)) return "bond";
   if (p.country === "IN") {
     if (/\bUS\b|NASDAQ|S&P 500|FEEDER|OVERSEAS|INTERNATIONAL|GLOBAL|MON100|^N100|MAFANG|HNGSNG|FOF/.test(t)) return "intl";
     return "india";
   }
   if (/INDIA|\bINDA\b|\bEPI\b|\bSMIN\b|\bINDY\b/.test(t)) return "india";
-  if (/INTL|INTERNATIONAL|EX[- ]?US|EMERGING|DEVELOPED|\bWORLD|GLOBAL|EUROPE|PACIFIC|ACWI|VXUS|IXUS|\bVEA\b|\bVWO\b|\bEFA\b|\bEEM\b/.test(t)) return "intl";
+  if (/INTL|INTERNATIONAL|INTERNATL|INTERNTL|EX[- ]?US|EMERGING|DEVELOPED|\bWORLD|GLOBAL|EUROPE|PACIFIC|ACWI|VXUS|IXUS|\bVEA\b|\bVWO\b|\bEFA\b|\bEEM\b/.test(t)) return "intl";
   return "us";
 }
 
@@ -209,9 +225,10 @@ export function accountType(name) {
   if (/ROTH/.test(n)) return "roth";
   if (/IRA|ROLLOVER|SEP/.test(n)) return "ira";
   if (/HSA|HEALTH SAVINGS/.test(n)) return "hsa";
+  if (/YOUTH|CUSTODIAL|UTMA|UGMA/.test(n)) return "youth";
   if (/ESPP|STOCK PLAN|STOCK PURCHASE/.test(n)) return "espp";
   if (/COIN|MUTUAL FUNDS/.test(n)) return "mf";
   if (/ZERODHA/.test(n)) return "demat";
   return "taxable";
 }
-export const ACCOUNT_TYPES = { "401k": "401(k)", roth: "Roth IRA", ira: "IRA", hsa: "HSA", espp: "ESPP", taxable: "Taxable", demat: "Demat", mf: "Mutual funds" };
+export const ACCOUNT_TYPES = { youth: "Youth / custodial", "401k": "401(k)", roth: "Roth IRA", ira: "IRA", hsa: "HSA", espp: "ESPP", taxable: "Taxable", demat: "Demat", mf: "Mutual funds" };

@@ -26,6 +26,8 @@ const pts = (a, b) => (a == null || b == null ? null : a - b);
 const cls = (v) => (v == null ? "" : v >= 0 ? "up" : "down");
 const STEPS = [["doing", "How we're doing"], ["upload", "Update holdings"], ["policy", "Our policy"]];
 const OWNERS = [["lokesh", "Lokesh"], ["archana", "Archana"], ["both", "Joint"]];
+const SKIP = ["skip", "Leave out (not ours)"];
+const LT_KEYS = [["us", "US stocks"], ["intl", "Intl stocks"], ["bond", "Bonds"], ["cash", "Cash"], ["other", "Other"]];
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 export function investHTML(D, F, today) {
@@ -52,10 +54,10 @@ function doingHTML(D, C, F) {
   const top = `<div class="fm-tile s4 inv-top">
     <div class="inv-box all"><div class="inv-amt"><span class="fm-kicker">Combined · in USD</span><b>${usd(C.total.usd)}</b><span class="sub">${C.total.inr != null ? `≈ ${inr(C.total.inr)} at ₹${C.rate.toFixed(2)}/$` : "India not converted: no ₹/$ rate yet"}</span>${gain(C.combined.gain, C.combined.gainPct, (v) => usd(v))}</div>
       ${G.ready ? vs(G.combined.you, G.combined.bench, "combined benchmark") : ""}</div>
-    <div class="inv-two">
-      <div class="inv-box us"><span class="fm-kicker">US · held in USD</span><b class="inv-big">${usd(C.us.value)}</b><span class="sub">${C.rate ? `≈ ${inr(C.us.value * C.rate)} · ` : ""}${(C.us.value / (C.total.usd || 1) * 100).toFixed(0)}% of total</span>${gain(C.us.gain, C.us.gainPct, (v) => usd(v))}${G.ready ? vs(G.us.you, G.us.bench, "US benchmark") : ""}</div>
-      <div class="inv-box in"><span class="fm-kicker">India · held in INR</span><b class="inv-big">${inr(C.india.value)}</b><span class="sub">${C.rate ? `≈ ${usd(C.india.usd)} · ${C.inPct.toFixed(0)}% of total` : "No ₹/$ rate yet"}</span>${gain(C.india.gain, C.india.gainPct, inr)}
-        ${G.ready ? `${vs(G.india.you, G.india.bench, "India benchmark · in ₹")}${G.india.youUsd != null ? `<span class="sub">In dollars: you ${pct(G.india.youUsd)}, benchmark ${pct(G.india.benchUsd)} (the rupee ${G.india.fxMove >= 0 ? "rose" : "fell"} ${Math.abs(G.india.fxMove).toFixed(1)}% against the dollar).</span>` : ""}` : ""}</div></div>
+    ${C.us.count && C.india.count ? `<div class="inv-two">
+      ${C.us.count ? `<div class="inv-box us"><span class="fm-kicker">US · held in USD</span><b class="inv-big">${usd(C.us.value)}</b><span class="sub">${C.rate ? `≈ ${inr(C.us.value * C.rate)} · ` : ""}${(C.us.value / (C.total.usd || 1) * 100).toFixed(0)}% of total</span>${gain(C.us.gain, C.us.gainPct, (v) => usd(v))}${G.ready ? vs(G.us.you, G.us.bench, "US benchmark") : ""}</div>` : ""}
+      ${C.india.count ? `<div class="inv-box in"><span class="fm-kicker">India · held in INR</span><b class="inv-big">${inr(C.india.value)}</b><span class="sub">${C.rate ? `≈ ${usd(C.india.usd)} · ${C.inPct.toFixed(0)}% of total` : "No ₹/$ rate yet"}</span>${gain(C.india.gain, C.india.gainPct, inr)}
+        ${G.ready ? `${vs(G.india.you, G.india.bench, "India benchmark · in ₹")}${G.india.youUsd != null ? `<span class="sub">In dollars: you ${pct(G.india.youUsd)}, benchmark ${pct(G.india.benchUsd)} (the rupee ${G.india.fxMove >= 0 ? "rose" : "fell"} ${Math.abs(G.india.fxMove).toFixed(1)}% against the dollar).</span>` : ""}` : ""}</div>` : ""}</div>` : ""}
     ${growthNote}
     <details class="inv-how"><summary>How these are worked out</summary><ul>
       <li><b>On what you paid</b> is today's value against the cost basis in the brokers' files (unrealized gain).</li>
@@ -81,18 +83,33 @@ function doingHTML(D, C, F) {
   const where = `<div class="fm-tile s2"><h3 class="fm-name sm">Where it sits</h3>
     <div class="inv-split"><div style="width:${100 - C.inPct}%" class="us">US ${(100 - C.inPct).toFixed(0)}%</div>${C.inPct >= 1 ? `<div style="width:${C.inPct}%" class="in" title="India ${C.inPct.toFixed(0)}%">${C.inPct >= 9 ? `IN ${C.inPct.toFixed(0)}%` : ""}</div>` : ""}</div>${C.inPct >= 1 && C.inPct < 9 ? `<p class="sub" style="margin:-4px 0 8px">India ${C.inPct.toFixed(1)}%</p>` : ""}
     <table class="inv-table"><tr><th>Account</th><th class="n">Value</th><th class="n">Share</th></tr>
-    ${C.accounts.map((a) => `<tr><td>${esc(a.name)} <span class="inv-flag ${a.country === "IN" ? "in" : "us"}">${a.country}</span><br><span class="sub">${esc(ACCOUNT_TYPES[a.type] || a.type)} · ${esc((OWNERS.find(([k]) => k === a.owner) || [, "Lokesh"])[1])}</span></td><td class="n">${a.currency === "INR" ? `${inr(a.inr)}<br><span class="sub">${usd(a.usd, true)}</span>` : usd(a.usd, true)}</td><td class="n">${a.share.toFixed(0)}%</td></tr>`).join("")}</table></div>`;
+    ${C.accounts.filter((a) => a.usd >= 100).map((a) => `<tr><td>${esc(a.name)} <span class="inv-flag ${a.country === "IN" ? "in" : "us"}">${a.country}</span><br><span class="sub">${esc(ACCOUNT_TYPES[a.type] || a.type)} · ${esc((OWNERS.find(([k]) => k === a.owner) || [, "Lokesh"])[1])}${a.managed ? " · managed by Fidelity" : ""}</span></td><td class="n">${a.currency === "INR" ? `${inr(a.inr)}<br><span class="sub">${usd(a.usd, true)}</span>` : usd(a.usd, true)}</td><td class="n">${a.share.toFixed(0)}%</td></tr>`).join("")}</table></div>`;
 
+  const M = C.managed, GM = G.managed;
+  const row3 = (l, a, b) => `<tr><td>${l}</td><td class="n ${cls(a)}">${pct(a)}</td><td class="n">${pct(b)}</td><td class="n ${cls(pts(a, b))}">${pts(a, b) == null ? "–" : `${pts(a, b) >= 0 ? "+" : "−"}${Math.abs(pts(a, b)).toFixed(1)}`}</td></tr>`;
+  const managedTile = M ? `<div class="fm-tile s2 inv-mgdtile"><span class="fm-kicker">Fidelity managed · FidFolios direct indexing</span><h3 class="fm-name sm">Is Fidelity doing a good job?</h3>
+    <div class="inv-mrow"><div><b>${usd(M.value)}</b><span class="sub">${M.count} stocks · ${esc(M.accounts.join(", "))}</span></div><div>${M.gain != null ? `<b class="${cls(M.gain)}">${M.gain > 0 ? "+" : ""}${usd(M.gain)}</b><span class="sub">${pct(M.gainPct)} on what was put in</span>` : ""}</div><div><b>${usd(M.feeYear)}</b><span class="sub">a year in fees (${M.feePct.toFixed(2)}%)</span></div></div>
+    ${M.ref ? `<table class="inv-table"><tr><th>Today's basket, held over…</th><th class="n">Basket</th><th class="n">${esc(M.ref.symbol)}</th><th class="n">vs</th></tr>${row3("1 year", M.r1y, M.ref.r1y)}${M.r3y != null ? row3("3 years (a year)", M.r3y, M.ref.r3y) : ""}${M.r5y != null ? row3("5 years (a year)", M.r5y, M.ref.r5y) : ""}</table>
+      <p class="sub">From Fidelity's file: how the stocks in the basket today did, against ${esc(M.ref.name.toLowerCase())}. It shows whether the basket tracks the index, not the account's own return, because Fidelity trades in and out to harvest losses.</p>` : ""}
+    ${GM ? `<p><b>The account itself since ${fmtD(GM.from)}:</b> <span class="${cls(GM.you)}">${pct(GM.you)}</span> vs US market ${pct(GM.bench)}.</p>` : `<p class="sub">The account's own return against the US market starts with the next price update.</p>`}
+    <p class="sub">The point of direct indexing is the tax losses it harvests, and those aren't in a positions file. Add the year's realized losses from your 1099-B to judge whether they cover the ${M.feePct.toFixed(2)}% fee. Largest stock: ${esc(M.top.symbol)}, ${M.top.pct.toFixed(1)}% of the basket.</p></div>` : "";
+  const tdTile = C.targetDate.length ? `<div class="fm-tile s2"><span class="fm-kicker">Target-date funds</span><h3 class="fm-name sm">${C.targetDate.length === 1 ? esc(C.targetDate[0].name) : "Your target-date funds"}</h3>
+    ${C.targetDate.map((t) => `<div class="inv-td"><div class="inv-mrow"><div><b>${usd(t.usd)}</b><span class="sub">${t.share.toFixed(0)}% of everything · ${esc(t.accounts.join(", "))}</span></div>
+      ${t.lt ? `<div><b>${t.stocksPct.toFixed(0)}% stocks</b><span class="sub">${(t.lt.bond || 0).toFixed(0)}% bonds · ${(t.lt.cash || 0).toFixed(0)}% cash · as of ${fmtD(t.lt.asOf)}</span></div>` : `<div><b class="down">Mix not set</b><span class="sub"><button class="fm-link" data-iact="step" data-k="upload">Add it from the fact sheet</button></span></div>`}</div>
+      ${t.year && t.retireYear ? `<p class="sub">Built for retiring in <b>${t.year}</b>; your plan is <b>${t.retireYear}</b>${t.yearGap === 0 ? ", a match." : t.yearGap > 0 ? `: ${t.yearGap} years later than you, so it stays in stocks longer.` : `: ${-t.yearGap} years earlier, so it turns to bonds sooner.`}</p>` : ""}
+      ${t.r1y != null ? `<p class="sub">Its own return: 1 year ${pct(t.r1y)}${t.r3y != null ? `, 3 years ${pct(t.r3y)} a year` : ""}.</p>` : ""}</div>`).join("")}
+    <p class="sub">It assumes it's all you own; you also hold other funds and stock, so the mix above (with the fund looked through) is what's measured against your policy.${C.lookedThrough ? ` ${usd(C.lookedThrough, true)} is counted by what's inside.` : ""}</p></div>` : "";
   const maxS = P.rules?.maxSingleStock ?? 10;
   const hold = `<div class="fm-tile s4"><h3 class="fm-name sm">Biggest holdings</h3><div class="fam-scroll"><table class="inv-table">
-    <tr><th>Holding</th><th>Where</th><th>Kind</th><th class="n">Value</th><th class="n">Share</th><th class="n">On what you paid</th><th>Flag</th></tr>
-    ${C.holdings.slice(0, F.invAllHold ? 500 : 12).map((h) => `<tr><td><b>${esc(h.symbol)}</b>${h.name && h.name !== h.symbol ? `<br><span class="sub">${esc(h.name.slice(0, 48))}</span>` : ""}</td><td>${esc(h.accounts.join(", "))}</td><td>${esc(CLASS_LABEL[h.cls])}</td>
-      <td class="n">${h.currency === "INR" ? `${inr(h.value)}<br><span class="sub">${usd(h.usd, true)}</span>` : usd(h.usd, true)}</td><td class="n">${h.share.toFixed(1)}%</td><td class="n ${cls(h.gainPct)}">${pct(h.gainPct)}</td>
-      <td>${(h.kind === "stock" || h.cls === "employer") && h.share > maxS ? `<span class="inv-chip warn">over ${maxS}%</span>` : ""}${h.country === "IN" && h.kind === "mf" && P.usTaxpayer !== false ? `<span class="inv-chip warn">PFIC?</span>` : ""}</td></tr>`).join("")}</table></div>
+    <tr><th>Holding</th><th>Where</th><th>Kind</th><th class="n">Value</th><th class="n">Share</th><th class="n">1-yr</th><th class="n">On what you paid</th><th>Flag</th></tr>
+    ${C.holdings.slice(0, F.invAllHold ? 500 : 12).map((h) => { const code = /\d/.test(h.symbol) && /^[0-9A-Z]{9}$/.test(h.symbol), main = code ? h.name : h.symbol, sub = code ? h.symbol : h.name !== h.symbol ? h.name : "";
+      return `<tr><td><b>${esc(main)}</b>${sub ? `<br><span class="sub">${esc(sub.slice(0, 48))}</span>` : ""}</td><td>${esc(h.accounts.join(", "))}</td><td>${h.basket ? "US stocks · managed" : esc(CLASS_LABEL[h.cls])}</td>
+      <td class="n">${h.currency === "INR" ? `${inr(h.value)}<br><span class="sub">${usd(h.usd, true)}</span>` : usd(h.usd, true)}</td><td class="n">${h.share.toFixed(1)}%</td><td class="n ${cls(h.r1y)}">${pct(h.r1y)}</td><td class="n ${cls(h.gainPct)}">${pct(h.gainPct)}</td>
+      <td>${(h.kind === "stock" || h.cls === "employer") && h.share > maxS ? `<span class="inv-chip warn">over ${maxS}%</span>` : ""}${h.country === "IN" && h.kind === "mf" && P.usTaxpayer !== false ? `<span class="inv-chip warn">PFIC?</span>` : ""}</td></tr>`; }).join("")}</table></div>
     ${C.holdings.length > 12 ? `<button class="fm-link" data-iact="allhold">${F.invAllHold ? "Show the top 12" : `Show all ${C.holdings.length}`}</button>` : ""}
-    <p class="sub">Coming next: each holding against its own benchmark, the 3- and 5-year projection, the quarterly Risk review and the Research desk.</p></div>`;
+    <p class="sub">1-yr is each holding's own return over the last year, from Fidelity's file (Zerodha's file doesn't include it). Coming next: the 3- and 5-year projection, the quarterly Risk review and the Research desk.</p></div>`;
 
-  return `<div class="fm-bento">${top}${mix}${checks}${where}${hold}</div>`;
+  return `<div class="fm-bento">${top}${mix}${checks}${managedTile}${tdTile}${where}${hold}</div>`;
 }
 
 /* ── Update holdings ── */
@@ -108,28 +125,45 @@ function uploadHTML(D, F, today) {
   const ready = ["fidelity", "zerodha"].filter((b) => I[b]?.positions?.length);
   const ov = { ...(H.classOverrides || {}), ...(F.invCls || {}) };
   const accts = Object.fromEntries((H.accounts || []).map((a) => [a.key, a]));
+  const pol = { ...policy, employer: F.invEmp ?? policy.employer };
   const preview = ready.length ? (() => {
     const all = ready.flatMap((b) => I[b].positions);
     const groups = [...new Set(all.map((p) => `${p.broker}:${slug(p.accountName)}`))];
     return `<div class="fm-tile s4"><h3 class="fm-name sm">Check before saving</h3>
-      <p class="sub">Nothing is saved yet. Set whose each account is, and fix any "Kind" that's wrong. Your choice is remembered for next month.</p>
-      ${groups.map((g) => { const list = all.filter((p) => `${p.broker}:${slug(p.accountName)}` === g), name = list[0].accountName, own = F.invOwner?.[g] || accts[g]?.owner || "lokesh";
+      <p class="sub">Nothing is saved yet. Set whose each account is (or leave it out), mark the one Fidelity manages for you, and fix any "Kind" that's wrong. Your choices are remembered for next month.</p>
+      ${!policy.employer ? `<label class="inv-emp">Your employer's ticker, for ESPP and RSU shares <input type="text" data-iempup value="${esc(F.invEmp || "")}" placeholder="e.g. ACME" style="text-transform:uppercase"><span class="sub">Counts it as employer stock and keeps it out of any managed basket.</span></label>` : ""}
+      ${groups.map((g) => { const list = all.filter((p) => `${p.broker}:${slug(p.accountName)}` === g), name = list[0].accountName;
+        const own = F.invOwner?.[g] || ((H.skipAccounts || []).includes(g) ? "skip" : accts[g]?.owner) || (accountType(name) === "youth" ? "skip" : "lokesh");
+        const stocks = list.filter((p) => p.kind === "stock").length, mgd = F.invManaged?.[g] ?? accts[g]?.managed ?? (list[0].broker === "fidelity" && stocks >= 50);
         return `<div class="inv-acct"><div class="inv-acct-h"><b>${esc(name)}</b><span class="sub">${esc(ACCOUNT_TYPES[accountType(name)] || "")} · ${list.length} holdings · ${list[0].currency === "INR" ? inr(list.reduce((t, p) => t + p.value, 0)) : usd(list.reduce((t, p) => t + p.value, 0))}</span>
-          <label class="inv-own">Whose<select data-iown="${esc(g)}">${OWNERS.map(([k, l]) => `<option value="${k}"${k === own ? " selected" : ""}>${l}</option>`).join("")}</select></label></div>
+          ${list[0].broker === "fidelity" && stocks >= 5 ? `<label class="inv-mgd"><input type="checkbox" data-imgd="${esc(g)}"${mgd ? " checked" : ""}> Managed by Fidelity (FidFolios)</label>` : ""}
+          <label class="inv-own">Whose<select data-iown="${esc(g)}">${[...OWNERS, SKIP].map(([k, l]) => `<option value="${k}"${k === own ? " selected" : ""}>${l}</option>`).join("")}</select></label></div>
+          ${own === "skip" ? `<p class="sub">Left out: nothing from this account is saved or counted.</p>` : `<details class="inv-rows"${list.length > 25 ? "" : " open"}><summary>${list.length} holdings${mgd ? ` · ${list.filter((p) => p.kind === "stock" && classify(p, pol, ov) !== "employer").length} stocks in the managed basket` : ""}</summary>
           <div class="fam-scroll"><table class="inv-table"><tr><th>Holding</th><th class="n">Qty</th><th class="n">Value</th><th class="n">Cost</th><th>Kind</th></tr>
-          ${list.map((p) => { const k = p.isin || p.symbol, c = classify(p, policy, ov);
+          ${list.map((p) => { const k = p.isin || p.symbol, c = classify(p, pol, ov);
             return `<tr><td><b>${esc(p.symbol)}</b>${p.name !== p.symbol ? `<br><span class="sub">${esc(p.name.slice(0, 50))}</span>` : ""}</td><td class="n">${p.quantity?.toLocaleString("en-US", { maximumFractionDigits: 3 }) ?? "–"}</td>
               <td class="n">${p.currency === "INR" ? inr(p.value) : usd(p.value)}</td><td class="n">${p.cost == null ? "–" : p.currency === "INR" ? inr(p.cost) : usd(p.cost)}</td>
-              <td><select data-icls="${esc(k)}">${CLASSES.map(([v, l]) => `<option value="${v}"${v === c ? " selected" : ""}>${l}</option>`).join("")}</select></td></tr>`; }).join("")}</table></div></div>`; }).join("")}
+              <td><select data-icls="${esc(k)}">${CLASSES.map(([v, l]) => `<option value="${v}"${v === c ? " selected" : ""}>${l}</option>`).join("")}</select></td></tr>`; }).join("")}</table></div></details>`}</div>`; }).join("")}
       <div class="inv-save"><span class="sub">Saved to the private Family repo: ticker or ISIN, name, quantity, price, value, cost and the account's name. Never saved: the file itself, account or client numbers, PAN, or individual trades.</span>
-        <button class="fm-btn pri" data-iact="save"${F.invSaving ? " disabled" : ""}>${F.invSaving ? "Saving…" : `Save ${all.length} holdings`}</button></div></div>`;
+        <button class="fm-btn pri" data-iact="save"${F.invSaving ? " disabled" : ""}>${F.invSaving ? "Saving…" : "Save these holdings"}</button></div></div>`;
   })() : "";
+  // Target-date funds: today's mix, from the fund's fact sheet (once a quarter)
+  const tds = new Map();
+  for (const p of [...(H.positions || []), ...ready.flatMap((b) => I[b].positions)]) if (classify(p, pol, ov) === "mixed") tds.set(p.isin || p.symbol, p);
+  const ltSaved = { ...(D.invPrices?.lookThrough || {}), ...(H.lookThrough || {}) };
+  const ltBox = tds.size ? `<div class="fm-tile s4 inv-lt"><h3 class="fm-name sm">Target-date funds: what's inside</h3>
+    <p class="sub">A target-date fund is a ready-made mix of stocks and bonds. Type today's split from its fact sheet (NetBenefits → the fund → Composition), once a quarter, so the dashboard counts its stocks as stocks and its bonds as bonds.</p>
+    ${[...tds].map(([k, p]) => { const v = (F.invLT ||= {})[k] || ltSaved[k] || {}, tot = LT_KEYS.reduce((t, [f]) => t + (+v[f] || 0), 0);
+      return `<div class="inv-ltrow"><b>${esc(p.name)}</b><span class="sub">${v.asOf ? `as of ${fmtD(v.asOf)}` : "not set yet"}</span>
+        <div class="inv-ltin">${LT_KEYS.map(([f, l]) => `<label>${l}<input type="number" min="0" max="100" step="0.1" data-ilt="${esc(k)}:${f}" value="${v[f] ?? ""}">%</label>`).join("")}<label>As of<input type="date" data-ilt="${esc(k)}:asOf" value="${v.asOf || ""}"></label>
+        <span class="${Math.abs(tot - 100) < 0.6 ? "up" : "down"}">${tot ? `${tot.toFixed(1)}%` : ""}</span></div></div>`; }).join("")}
+    ${D.inv ? `<div class="inv-save"><span class="sub">Should add up to 100%.</span><button class="fm-btn" data-iact="savelt">Save the mix</button></div>` : `<p class="sub">Saved with the holdings.</p>`}</div>` : "";
   const fxBox = `<div class="fm-tile s4 inv-fx"><div><b>₹ per $</b> <span class="sub">${fx ? `${fx.usdInr.toFixed(2)} · ${esc(fx.source || "")} · ${fmtD(fx.date)}` : "not set"}${F.fxAuto ? ` · today's rate ${F.fxAuto.rate.toFixed(2)} (${esc(F.fxAuto.source)})` : ""}</span></div>
     <div class="inv-fxrow"><input type="number" step="0.01" min="40" max="200" data-ifx value="${F.invFx ?? (F.fxAuto?.rate ?? fx?.usdInr ?? "")}" placeholder="e.g. 85.10"><span class="sub">Saved with the holdings. The Sunday routine keeps it current.</span></div></div>`;
   return `<div class="fm-bento">
     ${box("fidelity", "Fidelity (US)", "Fidelity.com → Accounts &amp; Trade → Portfolio → <b>Positions</b> → Download (CSV). One file covers every account on your login, including linked 401(k)s.", ".csv,text/csv")}
     ${box("zerodha", "Zerodha (India)", "console.zerodha.com → Portfolio → <b>Holdings</b> → Download (XLSX or CSV). Stocks, ETFs and Coin mutual funds come in one file.", ".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv")}
-    ${fxBox}${preview}
+    ${fxBox}${preview}${ltBox}
     <p class="fm-intro">Once a month is enough: holdings rarely change. The Sunday routine refreshes prices and the ₹/$ rate in between. <button class="fm-link" data-iact="prices">Refresh prices now</button>${F.invRun ? ` · <span class="sub">Fetching prices… usually 2–4 minutes. <button class="fm-link" data-act="reload">Check now</button></span>` : ""}</p></div>`;
 }
 
@@ -151,6 +185,16 @@ function policyHTML(D, F, today) {
     <div class="inv-save"><span class="sub">The Research desk's "Investment policy" prompt will be able to draft this for you later.</span><button class="fm-btn pri" data-iact="approve"${tsum === 100 ? "" : " disabled"}>${P.status === "approved" ? "Save changes" : "Approve this policy"}</button></div></div></div>`;
 }
 
+// Look-through entries that add up to about 100%, as numbers.
+function cleanLT(m) {
+  const out = {};
+  for (const [k, v] of Object.entries(m)) {
+    const e = Object.fromEntries(LT_KEYS.map(([f]) => [f, +v[f] || 0])), tot = Object.values(e).reduce((a, b) => a + b, 0);
+    if (Math.abs(tot - 100) < 0.6) out[k] = { ...e, asOf: v.asOf || new Date().toISOString().slice(0, 10), source: "fact sheet (typed)" };
+  }
+  return out;
+}
+
 /* ── events ── */
 export function wireInvest(root, D, ctx) {
   const { F, store, draw, flash, today, me } = ctx;
@@ -169,10 +213,21 @@ export function wireInvest(root, D, ctx) {
   box.addEventListener("change", async (e) => {
     const t = e.target;
     if (t.dataset.ifile) return readFile(t.dataset.ifile, t.files?.[0]);
-    if (t.dataset.iown) { (F.invOwner ||= {})[t.dataset.iown] = t.value; return; }
+    if (t.dataset.iown) { (F.invOwner ||= {})[t.dataset.iown] = t.value; return draw(); }
+    if (t.dataset.imgd) { (F.invManaged ||= {})[t.dataset.imgd] = t.checked; return draw(); }
+    // Text boxes fire "change" as they lose focus: redraw after that, not during it.
+    if (t.dataset.iempup !== undefined) { F.invEmp = t.value.trim().toUpperCase(); return setTimeout(draw, 0); }
+    if (t.dataset.ilt) {
+      const i = t.dataset.ilt.lastIndexOf(":"), k = t.dataset.ilt.slice(0, i), f = t.dataset.ilt.slice(i + 1);
+      const v = ((F.invLT ||= {})[k] ||= { ...(((D.inv?.lookThrough || {})[k]) || ((D.invPrices?.lookThrough || {})[k]) || {}) });
+      v[f] = f === "asOf" ? t.value : t.value === "" ? undefined : +t.value;
+      const tot = LT_KEYS.reduce((a, [x]) => a + (+v[x] || 0), 0), out = t.closest(".inv-ltin")?.querySelector("span");
+      if (out) { out.textContent = tot ? `${tot.toFixed(1)}%` : ""; out.className = Math.abs(tot - 100) < 0.6 ? "up" : "down"; }
+      return;
+    }
     if (t.dataset.icls) { (F.invCls ||= {})[t.dataset.icls] = t.value; return; }
     if (t.dataset.ifx !== undefined) { F.invFx = +t.value || null; return; }
-    if (t.dataset.ipol) { const [i, k] = t.dataset.ipol.split(":"); F.invPol.targets[+i][k] = +t.value; return draw(); }
+    if (t.dataset.ipol) { const [i, k] = t.dataset.ipol.split(":"); F.invPol.targets[+i][k] = +t.value; return setTimeout(draw, 0); }
     if (t.dataset.irule) { F.invPol.rules = { ...(F.invPol.rules || {}), [t.dataset.irule]: +t.value }; return; }
     if (t.dataset.iemp !== undefined) { F.invPol.employer = t.value.trim().toUpperCase(); return; }
     if (t.dataset.itax !== undefined) { F.invPol.usTaxpayer = t.checked; return; }
@@ -206,36 +261,50 @@ export function wireInvest(root, D, ctx) {
       flash("Policy saved. The dashboard now measures against it.");
       return draw();
     }
+    if (act === "savelt") {
+      const lt = cleanLT(F.invLT || {});
+      if (!Object.keys(lt).length) return flash("Type the fund's split first.", true);
+      await store.update("investments/holdings.json", null, (h) => ({ ...h, lookThrough: { ...(h.lookThrough || {}), ...lt } }), "family: target-date fund mix");
+      F.invLT = {}; flash("Saved. The mix now counts what's inside the fund.");
+      return draw();
+    }
     if (act === "save") {
       const I = F.invImport || {}, fxIn = box.querySelector("[data-ifx]")?.value;
       const rate = +fxIn || null, fxNow = fxOf(D);
       if (!rate && !fxNow && (I.zerodha?.positions?.length || D.inv?.positions?.some((p) => p.currency === "INR"))) return flash("Add the ₹ per $ rate first, so India counts in the totals.", true);
       F.invSaving = true; draw();
-      const now = new Date().toISOString(), owner = F.invOwner || {}, ov = F.invCls || {};
+      const now = new Date().toISOString(), owner = F.invOwner || {}, mgd = F.invManaged || {}, ov = F.invCls || {}, lt = cleanLT(F.invLT || {});
       try {
         await store.update("investments/holdings.json", null, (h0) => {
-          const h = { positions: [], accounts: [], sources: {}, classOverrides: {}, ...(h0 || {}) };
+          const h = { positions: [], accounts: [], sources: {}, classOverrides: {}, skipAccounts: [], ...(h0 || {}) };
           for (const b of ["fidelity", "zerodha"]) {
             const r = I[b]; if (!r?.positions?.length) continue;
-            h.positions = h.positions.filter((p) => p.broker !== b);
-            for (const p of r.positions) {
-              const key = `${b}:${slug(p.accountName)}`, prev = h.accounts.find((a) => a.key === key);
-              const acct = { key, broker: b, name: p.accountName, type: prev?.type || accountType(p.accountName), owner: owner[key] || prev?.owner || "lokesh", country: p.country };
-              h.accounts = [...h.accounts.filter((a) => a.key !== key), acct];
-              const { accountName, ...rest } = p;
-              h.positions.push(Object.fromEntries(Object.entries({ ...rest, account: key }).filter(([, v]) => v !== undefined)));
+            // An upload replaces only the accounts in that file, so a second login (e.g. Archana's) adds to it.
+            const keys = new Set(r.positions.map((p) => `${b}:${slug(p.accountName)}`));
+            h.positions = h.positions.filter((p) => !keys.has(p.account));
+            for (const key of keys) {
+              const list = r.positions.filter((p) => `${b}:${slug(p.accountName)}` === key), name = list[0].accountName, prev = h.accounts.find((a) => a.key === key);
+              const own = owner[key] || ((h.skipAccounts || []).includes(key) ? "skip" : prev?.owner) || (accountType(name) === "youth" ? "skip" : "lokesh");
+              h.accounts = h.accounts.filter((a) => a.key !== key);
+              if (own === "skip") { h.skipAccounts = [...new Set([...(h.skipAccounts || []), key])]; continue; }
+              h.skipAccounts = (h.skipAccounts || []).filter((k) => k !== key);
+              const stocks = list.filter((p) => p.kind === "stock").length, managed = mgd[key] ?? prev?.managed ?? (b === "fidelity" && stocks >= 50);
+              h.accounts.push({ key, broker: b, name, type: prev?.type || accountType(name), owner: own, country: list[0].country, ...(managed ? { managed: true } : {}) });
+              for (const p of list) { const { accountName, ...rest } = p; h.positions.push(Object.fromEntries(Object.entries({ ...rest, account: key }).filter(([, v]) => v !== undefined))); }
             }
             h.sources = { ...h.sources, [b]: { asOf: r.asOf, uploadedAt: now, by: me, count: r.positions.length } };
           }
           h.accounts = h.accounts.filter((a) => h.positions.some((p) => p.account === a.key));
           h.classOverrides = { ...h.classOverrides, ...ov };
+          if (Object.keys(lt).length) h.lookThrough = { ...(h.lookThrough || {}), ...lt };
           if (rate) h.fx = { usdInr: rate, date: today, source: F.fxAuto && Math.abs(F.fxAuto.rate - rate) < 0.005 ? F.fxAuto.source : "typed in" };
           h.updatedAt = now;
           return h;
         }, `family: investments holdings ${today}`);
+        if (F.invEmp) await store.update("investments/policy.json", null, (p) => ({ ...(p || suggestedPolicy(D.config, today)), employer: F.invEmp, updatedAt: now }), "family: investment policy (employer)");
         const D2 = ctx.data(), C2 = computeInvest(D2, today);
         if (C2) await store.update("investments/snapshots.json", { snapshots: [] }, (s) => ({ snapshots: [...(s.snapshots || []).filter((x) => x.date !== today), snapshotOf(C2, D2, today)] }), "family: investments snapshot");
-        F.invImport = {}; F.invOwner = {}; F.invCls = {}; F.invStep = "doing";
+        F.invImport = {}; F.invOwner = {}; F.invCls = {}; F.invManaged = {}; F.invLT = {}; F.invEmp = undefined; F.invStep = "doing";
         flash("Holdings saved.");
       } catch (err) { flash("Couldn't save: " + (err.message || err), true); }
       F.invSaving = false;

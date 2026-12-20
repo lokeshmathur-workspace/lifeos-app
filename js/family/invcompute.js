@@ -57,12 +57,21 @@ export function computeInvest(D, today) {
     return { value, cost, gain: cost != null ? valueWithCost - cost : null, gainPct: cost ? (valueWithCost - cost) / cost * 100 : null, count: list.length };
   };
   const total = { usd: sum(pos, "usd"), inr: rate ? sum(pos, "usd") * rate : null };
+  // Target-date funds, looked through to what's inside (typed from the fact sheet, or the routine's)
+  const LT = {};
+  for (const src of [D.invPrices?.lookThrough || {}, H.lookThrough || {}]) for (const [k, v] of Object.entries(src)) if (!LT[k] || (v.asOf || "") >= (LT[k].asOf || "")) LT[k] = v;
+  const ltOf = (p) => LT[p.isin || p.symbol] || null;
   const combined = side(pos, "USD");
   const T = total.usd || 1;
 
   // mix vs policy
   const byClass = Object.fromEntries(CLASSES.map(([k]) => [k, 0]));
-  for (const p of pos) byClass[p.cls] += p.usd || 0;
+  for (const p of pos) {
+    const lt = p.cls === "mixed" ? ltOf(p) : null;
+    if (lt) for (const k of ["us", "intl", "bond", "cash", "other"]) byClass[k] += (p.usd || 0) * (lt[k] || 0) / 100;
+    else byClass[p.cls] += p.usd || 0;
+  }
+  const lookedThrough = pos.filter((p) => p.cls === "mixed" && ltOf(p)).reduce((t, p) => t + (p.usd || 0), 0);
   const mix = CLASSES.map(([k, label]) => {
     const pct = byClass[k] / T * 100, t = (policy.targets || []).find((x) => x.class === k);
     const status = !t ? "none" : pct > t.max + 0.05 ? "over" : pct < t.min - 0.05 ? "under" : "ok";
@@ -71,14 +80,36 @@ export function computeInvest(D, today) {
 
   // holdings: the same thing in several accounts counts once
   const merged = new Map();
+  const inBasket = (p) => p.acct.managed && p.kind === "stock" && p.cls !== "employer";
   for (const p of pos) {
-    const k = p.isin || `${p.currency}:${p.symbol}`;
-    const m = merged.get(k) || { key: k, symbol: p.symbol, name: p.name, kind: p.kind, cls: p.cls, currency: p.currency, country: p.country, value: 0, usd: 0, cost: 0, costKnown: true, accounts: [] };
+    const basket = inBasket(p), k = basket ? `managed:${p.acct.key}` : p.isin || `${p.currency}:${p.symbol}`;
+    const m = merged.get(k) || (basket ? { key: k, basket: true, symbol: "Fidelity managed", name: "FidFolios · direct indexing", kind: "basket", cls: "us", currency: p.currency, country: p.country, value: 0, usd: 0, cost: 0, costKnown: true, accounts: [], n: 0, r1w: 0, r1u: 0 }
+      : { key: k, symbol: p.symbol, name: p.name, kind: p.kind, cls: p.cls, currency: p.currency, country: p.country, value: 0, usd: 0, cost: 0, costKnown: true, accounts: [], r1y: p.r1y ?? null, r3y: p.r3y ?? null, r5y: p.r5y ?? null });
+    if (basket) { m.n++; if (p.r1y != null && p.usd) { m.r1w += p.usd / (1 + p.r1y / 100); m.r1u += p.usd; } }
     m.value += p.value; m.usd += p.usd || 0; if (p.cost == null) m.costKnown = false; else m.cost += p.cost;
     if (!m.accounts.includes(p.acct.name)) m.accounts.push(p.acct.name);
     merged.set(k, m);
   }
-  const holdings = [...merged.values()].map((m) => ({ ...m, share: m.usd / T * 100, gainPct: m.costKnown && m.cost ? (m.value - m.cost) / m.cost * 100 : null })).sort((a, b) => b.usd - a.usd);
+  const holdings = [...merged.values()].map((m) => ({ ...m, ...(m.basket ? { name: `FidFolios · ${m.n} stocks, managed by Fidelity`, r1y: m.r1w ? (m.r1u / m.r1w - 1) * 100 : null } : {}), share: m.usd / T * 100, gainPct: m.costKnown && m.cost ? (m.value - m.cost) / m.cost * 100 : null })).sort((a, b) => b.usd - a.usd);
+
+  // The managed portfolio, judged against an S&P 500 index fund in the same file (same dates)
+  const bpos = pos.filter(inBasket);
+  const ref = pos.find((p) => /500 INDEX|S&P 500/i.test(p.name) && p.r1y != null && p.kind !== "stock");
+  // Buy-and-hold return of today's basket: each stock's value n years ago is today's value / (1+r)^n,
+  // so winners aren't over-weighted by today's prices. r3y and r5y are per-year rates.
+  const wavg = (k, n) => { const w = bpos.filter((p) => p[k] != null && p.usd); if (!w.length) return null;
+    const now = w.reduce((t, p) => t + p.usd, 0), then = w.reduce((t, p) => t + p.usd / (1 + p[k] / 100) ** n, 0);
+    return then ? ((now / then) ** (1 / n) - 1) * 100 : null; };
+  const managed = bpos.length ? (() => { const value = sum(bpos, "usd"), wc = bpos.filter((p) => p.costUsd != null), cost = sum(wc, "costUsd"), vwc = sum(wc, "usd");
+    const top = [...bpos].sort((a, b) => b.usd - a.usd)[0];
+    return { value, cost, gain: vwc - cost, gainPct: cost ? (vwc - cost) / cost * 100 : null, count: bpos.length, accounts: [...new Set(bpos.map((p) => p.acct.name))], r1y: wavg("r1y", 1), r3y: wavg("r3y", 3), r5y: wavg("r5y", 5),
+      ref: ref ? { name: ref.name, symbol: ref.symbol, r1y: ref.r1y, r3y: ref.r3y ?? null, r5y: ref.r5y ?? null } : null, feePct: 0.4, feeYear: value * 0.004, top: { symbol: top.symbol, pct: top.usd / value * 100 } }; })() : null;
+
+  // Target-date funds: what's inside, and whether the year fits the retirement date
+  const me = (cfg?.finance?.retirement?.people || []).find((x) => x.id === "lokesh"), retireYear = me?.birthYear && cfg.finance.retirement.retireAge ? me.birthYear + cfg.finance.retirement.retireAge : null;
+  const targetDate = holdings.filter((h) => h.cls === "mixed").map((h) => { const p = pos.find((x) => (x.isin || x.symbol) === h.key || `${x.currency}:${x.symbol}` === h.key) || {};
+    const year = +((h.name.match(/\b(20[2-7]\d)\b/) || [])[1]) || null, lt = ltOf(p);
+    return { ...h, year, lt, retireYear, yearGap: year && retireYear ? year - retireYear : null, stocksPct: lt ? (lt.us || 0) + (lt.intl || 0) : null }; });
 
   // accounts
   const accounts = Object.values(pos.reduce((o, p) => { const a = (o[p.acct.key] ||= { ...p.acct, usd: 0, inr: 0, currency: p.currency }); a.usd += p.usd || 0; if (p.currency === "INR") a.inr += p.value; return o; }, {}))
@@ -91,7 +122,8 @@ export function computeInvest(D, today) {
     ? { level: "stop", title: `No single stock above ${R.maxSingleStock ?? 10}%`, text: singles.map((h) => `${h.symbol} is ${h.share.toFixed(0)}%`).join(" · ") }
     : { level: "ok", title: `No single stock above ${R.maxSingleStock ?? 10}%`, text: holdings.find((h) => h.kind === "stock") ? `Largest: ${holdings.find((h) => h.kind === "stock").symbol} ${holdings.find((h) => h.kind === "stock").share.toFixed(1)}%` : "No single stocks." });
   const inPct = side(ind, "USD").value / T * 100;
-  if (R.indiaMin != null || R.indiaMax != null) rules.push({ level: rate == null ? "info" : inPct < (R.indiaMin ?? 0) || inPct > (R.indiaMax ?? 100) ? "warn" : "ok", title: `India between ${R.indiaMin ?? 0}% and ${R.indiaMax ?? 100}%`, text: rate == null ? "Needs the ₹/$ rate." : `${inPct.toFixed(0)}%.` });
+  if (R.indiaMin != null || R.indiaMax != null) rules.push(!ind.length && !H.sources?.zerodha ? { level: "info", title: `India between ${R.indiaMin ?? 0}% and ${R.indiaMax ?? 100}%`, text: "Checked once the Zerodha holdings are uploaded." }
+    : { level: rate == null ? "info" : inPct < (R.indiaMin ?? 0) || inPct > (R.indiaMax ?? 100) ? "warn" : "ok", title: `India between ${R.indiaMin ?? 0}% and ${R.indiaMax ?? 100}%`, text: rate == null ? "Needs the ₹/$ rate." : `${inPct.toFixed(0)}%.` });
   const off = mix.filter((m) => m.status === "over" || m.status === "under");
   rules.push(off.length ? { level: "warn", title: "Every kind of investment inside its range", text: off.map((m) => `${m.label} ${m.pct.toFixed(0)}% (${m.target.min}–${m.target.max})`).join(" · ") } : { level: "ok", title: "Every kind of investment inside its range", text: "Nothing to rebalance." });
   for (const [b, label] of [["fidelity", "Fidelity"], ["zerodha", "Zerodha"]]) {
@@ -110,7 +142,9 @@ export function computeInvest(D, today) {
   // growth since an earlier snapshot, against the benchmarks (when the routine has priced them)
   const growth = growthFrom(D.invSnapshots?.snapshots || [], policy, today);
 
-  return { policy, fx, rate, pos, total, combined, us: side(us, "USD"), india: { ...side(ind, "INR"), usd: side(ind, "USD").value }, mix, holdings, accounts, rules, house, growth, inPct };
+  const tdNoMix = targetDate.filter((t) => !t.lt);
+  if (tdNoMix.length) house.push({ level: "warn", title: "Target-date fund without its mix", text: `${tdNoMix.map((t) => t.name).join(", ")}: add today's stock/bond split from the fund's fact sheet (Update holdings), so the mix above counts it properly.` });
+  return { policy, fx, rate, pos, total, combined, us: side(us, "USD"), india: { ...side(ind, "INR"), usd: side(ind, "USD").value }, mix, holdings, accounts, rules, house, growth, inPct, managed, targetDate, lookedThrough };
 }
 
 // What gets frozen each time (holdings saved, or new prices): totals and the benchmark levels.
@@ -119,6 +153,7 @@ export function snapshotOf(C, D, today) {
   return { date: today, fx: C.rate, totalUsd: Math.round(C.combined.value), costUsd: C.combined.cost != null ? Math.round(C.combined.cost) : null,
     us: { value: Math.round(C.us.value), cost: C.us.cost != null ? Math.round(C.us.cost) : null },
     india: { value: Math.round(C.india.value), cost: C.india.cost != null ? Math.round(C.india.cost) : null },
+    ...(C.managed ? { managed: { value: Math.round(C.managed.value), cost: Math.round(C.managed.cost) } } : {}),
     bench: Object.fromEntries(Object.entries(b).filter(([, v]) => v?.level != null).map(([k, v]) => [k, v.level])) };
 }
 
@@ -148,7 +183,9 @@ export function growthFrom(snaps, policy, today) {
   const comB = usB != null && inBusd != null ? (1 - wIn) * usB + wIn * inBusd : null;
   const inYouInr = dietz(start.india, end.india);
   const inYouUsd = inYouInr != null && fxMove != null ? ((1 + inYouInr / 100) * (1 + fxMove / 100) - 1) * 100 : null;
-  return { ready: true, from: start.date, to: end.date,
+  const mStart = s.find((x) => x.managed && x.date >= start.date) || null;
+  const managed = mStart && end.managed && mStart !== end ? { from: mStart.date, you: dietz(mStart.managed, end.managed), bench: mStart.bench?.us_total && end.bench?.us_total ? (end.bench.us_total / mStart.bench.us_total - 1) * 100 : null } : null;
+  return { ready: true, from: start.date, to: end.date, managed,
     us: { you: dietz(start.us, end.us), bench: usB }, india: { you: inYouInr, bench: inB, youUsd: inYouUsd, benchUsd: inBusd, fxMove },
     combined: { you: dietz({ value: start.totalUsd, cost: start.costUsd }, { value: end.totalUsd, cost: end.costUsd }), bench: comB } };
 }
