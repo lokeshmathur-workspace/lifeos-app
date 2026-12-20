@@ -21,6 +21,8 @@ export const inr = (n) => {
   if (a >= 1e5) return `${s}₹${(a / 1e5).toFixed(1)} L`;
   return `${s}₹${Math.round(a).toLocaleString("en-IN")}`;
 };
+// Whole rupees (₹1,06,330) for table rows, so one row in lakhs doesn't read like a different number.
+const inrFull = (n) => (n == null ? "–" : `${n < 0 ? "−" : ""}₹${Math.round(Math.abs(n)).toLocaleString("en-IN")}`);
 const pct = (v, d = 1, sign = true) => (v == null ? "–" : `${sign && v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(d)}%`);
 const pts = (a, b) => (a == null || b == null ? null : a - b);
 const cls = (v) => (v == null ? "" : v >= 0 ? "up" : "down");
@@ -116,7 +118,7 @@ function doingHTML(D, C, F) {
     <tr><th>Holding</th><th>Where</th><th>Kind</th><th class="n">Value</th><th class="n">Share</th><th class="n">1-yr</th><th class="n">On what you paid</th><th>Flag</th></tr>
     ${C.holdings.slice(0, F.invAllHold ? 500 : 12).map((h) => { const code = /\d/.test(h.symbol) && /^[0-9A-Z]{9}$/.test(h.symbol), main = code ? h.name : h.symbol, sub = code ? h.symbol : h.name !== h.symbol ? h.name : "";
       return `<tr><td><b>${esc(main)}</b>${sub ? `<br><span class="sub">${esc(sub.slice(0, 48))}</span>` : ""}</td><td>${esc(h.accounts.join(", "))}</td><td>${h.basket ? "US stocks · managed" : esc(CLASS_LABEL[h.cls])}</td>
-      <td class="n">${h.currency === "INR" ? `${inr(h.value)}<br><span class="sub">${usd(h.usd, true)}</span>` : usd(h.usd, true)}</td><td class="n">${h.share.toFixed(1)}%</td><td class="n ${cls(h.r1y)}">${pct(h.r1y)}</td><td class="n ${cls(h.gainPct)}">${pct(h.gainPct)}</td>
+      <td class="n">${h.currency === "INR" ? `${inrFull(h.value)}<br><span class="sub">${usd(h.usd, true)}</span>` : usd(h.usd, true)}</td><td class="n">${h.share.toFixed(1)}%</td><td class="n ${cls(h.r1y)}">${pct(h.r1y)}</td><td class="n ${cls(h.gainPct)}">${pct(h.gainPct)}</td>
       <td>${(h.kind === "stock" || h.cls === "employer") && h.share > maxS ? `<span class="inv-chip warn">over ${maxS}%</span>` : ""}${h.country === "IN" && (h.kind === "mf" || h.kind === "etf") && P.usTaxpayer !== false ? `<span class="inv-chip warn">PFIC?</span>` : ""}</td></tr>`; }).join("")}</table></div>
     ${C.holdings.length > 12 ? `<button class="fm-link" data-iact="allhold">${F.invAllHold ? "Show the top 12" : `Show all ${C.holdings.length}`}</button>` : ""}
     <p class="sub">1-yr is each holding's own return over the last year, from Fidelity's file (Zerodha's file doesn't include it). Coming next: the 3- and 5-year projection, the quarterly Risk review and the Research desk.</p></div>`;
@@ -158,7 +160,7 @@ function uploadHTML(D, F, today) {
           <div class="fam-scroll"><table class="inv-table"><tr><th>Holding</th><th class="n">Qty</th><th class="n">Value</th><th class="n">Cost</th><th>Kind</th></tr>
           ${list.map((p) => { const k = p.isin || p.symbol, c = classify(p, pol, ov);
             return `<tr${p.kind === "stock" ? " data-istock" : ""}><td><b>${esc(p.symbol)}</b>${p.name !== p.symbol ? `<br><span class="sub">${esc(p.name.slice(0, 50))}</span>` : ""}</td><td class="n">${p.quantity?.toLocaleString("en-US", { maximumFractionDigits: 3 }) ?? "–"}</td>
-              <td class="n">${p.currency === "INR" ? inr(p.value) : usd(p.value)}</td><td class="n">${p.cost == null ? "–" : p.currency === "INR" ? inr(p.cost) : usd(p.cost)}</td>
+              <td class="n">${p.currency === "INR" ? inrFull(p.value) : usd(p.value)}</td><td class="n">${p.cost == null ? "–" : p.currency === "INR" ? inrFull(p.cost) : usd(p.cost)}</td>
               <td><select data-icls="${esc(k)}">${CLASSES.map(([v, l]) => `<option value="${v}"${v === c ? " selected" : ""}>${l}</option>`).join("")}</select></td></tr>`; }).join("")}</table></div></details>`}</div>`; }).join("")}
       <div class="inv-save"><span class="sub">Saved to the private Family repo: ticker or ISIN, name, quantity, price, value, cost and the account's name. Never saved: the file itself, account or client numbers, PAN, or individual trades.</span>
         <button class="fm-btn pri" data-iact="save"${F.invSaving ? " disabled" : ""}>${F.invSaving ? "Saving…" : "Save these holdings"}</button></div></div>`;
