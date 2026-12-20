@@ -120,7 +120,15 @@ export function computeInvest(D, today) {
     return then ? ((now / then) ** (1 / n) - 1) * 100 : null; };
   const managed = bpos.length ? (() => { const value = sum(bpos, "usd"), wc = bpos.filter((p) => p.costUsd != null), cost = sum(wc, "costUsd"), vwc = sum(wc, "usd");
     const top = [...bpos].sort((a, b) => b.usd - a.usd)[0];
-    return { value, cost, gain: vwc - cost, gainPct: cost ? (vwc - cost) / cost * 100 : null, count: bpos.length, accounts: [...new Set(bpos.map((p) => p.acct.name))], r1y: wavg("r1y", 1), r3y: wavg("r3y", 3), r5y: wavg("r5y", 5),
+    // Against the money put in, typed by the owner: in a direct-indexing account the cost basis
+    // isn't what went in, because each harvested loss (sell below cost, buy a similar stock) lowers
+    // it without any money leaving, and the fee comes out of the account.
+    const macc = [...new Map(bpos.map((p) => [p.acct.key, p.acct])).values()], yr = today.slice(0, 4);
+    const acctValue = pos.filter((p) => macc.some((a) => a.key === p.acct.key)).reduce((t, p) => t + (p.usd || 0), 0);
+    const invested = macc.every((a) => a.invested > 0) ? macc.reduce((t, a) => t + a.invested, 0) : null;
+    const harvested = macc.some((a) => a.harvested?.[yr] != null) ? macc.reduce((t, a) => t + (a.harvested?.[yr] || 0), 0) : null;
+    return { value, cost, gain: vwc - cost, gainPct: cost ? (vwc - cost) / cost * 100 : null, count: bpos.length, keys: macc.map((a) => a.key), acctValue, invested, year: yr, harvested,
+      vsIn: invested ? acctValue - invested : null, vsInPct: invested ? (acctValue - invested) / invested * 100 : null, accounts: [...new Set(bpos.map((p) => p.acct.name))], r1y: wavg("r1y", 1), r3y: wavg("r3y", 3), r5y: wavg("r5y", 5),
       ref: ref ? { name: ref.name, symbol: ref.symbol, r1y: ref.r1y, r3y: ref.r3y ?? null, r5y: ref.r5y ?? null } : null, feePct: 0.4, feeYear: value * 0.004, top: { symbol: top.symbol, pct: top.usd / value * 100 } }; })() : null;
 
   // Target-date funds: what's inside, and whether the year fits the retirement date
@@ -172,7 +180,9 @@ export function snapshotOf(C, D, today) {
   return { date: today, fx: C.rate, totalUsd: Math.round(C.combined.value), costUsd: Math.round(C.combined.costAll),
     us: { value: Math.round(C.us.value), cost: Math.round(C.us.costAll) },
     india: { value: Math.round(C.india.value), cost: Math.round(C.india.costAll) },
-    ...(C.managed ? { managed: { value: Math.round(C.managed.value), cost: Math.round(C.managed.cost) } } : {}),
+    // the managed account: with the money put in typed, account value against it (flows = new money);
+    // else the basket against its cost basis
+    ...(C.managed ? { managed: C.managed.invested ? { value: Math.round(C.managed.acctValue), cost: Math.round(C.managed.invested), basis: "in" } : { value: Math.round(C.managed.value), cost: Math.round(C.managed.cost) } } : {}),
     bench: Object.fromEntries(Object.entries(b).filter(([, v]) => v?.level != null).map(([k, v]) => [k, v.level])) };
 }
 
@@ -204,7 +214,8 @@ export function growthFrom(snaps, policy, today) {
   const comB = usB != null && inBusd != null ? (1 - wIn) * usB + wIn * inBusd : null;
   const inYouInr = dietz(start.india, end.india);
   const inYouUsd = inYouInr != null && fxMove != null ? ((1 + inYouInr / 100) * (1 + fxMove / 100) - 1) * 100 : null;
-  const mStart = s.find((x) => x.managed && x.date >= start.date) || null;
+  // compare like with like: both ends measured against money put in, or both against cost basis
+  const mStart = s.find((x) => x.managed && x.date >= start.date && (x.managed.basis || "") === (end.managed?.basis || "")) || null;
   const managed = mStart && end.managed && mStart !== end ? { from: mStart.date, you: dietz(mStart.managed, end.managed), bench: mStart.bench?.us_total && end.bench?.us_total ? (end.bench.us_total / mStart.bench.us_total - 1) * 100 : null } : null;
   return { ready: true, from: start.date, to: end.date, managed,
     us: { you: dietz(start.us, end.us), bench: usB }, india: { you: inYouInr, bench: inB, youUsd: inYouUsd, benchUsd: inBusd, fxMove },

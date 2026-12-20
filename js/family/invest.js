@@ -114,11 +114,17 @@ function doingHTML(D, C, F) {
   const M = C.managed, GM = G.managed;
   const row3 = (l, a, b) => `<tr><td>${l}</td><td class="n ${cls(a)}">${pct(a)}</td><td class="n">${pct(b)}</td><td class="n ${cls(pts(a, b))}">${pts(a, b) == null ? "–" : `${pts(a, b) >= 0 ? "+" : "−"}${Math.abs(pts(a, b)).toFixed(1)}`}</td></tr>`;
   const managedTile = M ? `<div class="fm-tile s2 inv-mgdtile"><span class="fm-kicker">Fidelity managed · FidFolios direct indexing</span><h3 class="fm-name sm">Is Fidelity doing a good job?</h3>
-    <div class="inv-mrow"><div><b>${usd(M.value)}</b><span class="sub">${M.count} stocks · ${esc(M.accounts.join(", "))}</span></div><div>${M.gain != null ? `<b class="${cls(M.gain)}">${M.gain > 0 ? "+" : ""}${usd(M.gain)}</b><span class="sub">${pct(M.gainPct)} on what was put in</span>` : ""}</div><div><b>${usd(M.feeYear)}</b><span class="sub">a year in fees (${M.feePct.toFixed(2)}%)</span></div></div>
+    <div class="inv-mrow"><div><b>${usd(M.value)}</b><span class="sub">${M.count} stocks · ${esc(M.accounts.join(", "))}</span></div><div>${M.invested ? `<b class="${cls(M.vsIn)}">${M.vsIn > 0 ? "+" : ""}${usd(M.vsIn)}</b><span class="sub">${pct(M.vsInPct)} on the ${usd(M.invested)} put in (account ${usd(M.acctValue)})</span>` : M.gain != null ? `<b class="${cls(M.gain)}">${M.gain > 0 ? "+" : ""}${usd(M.gain)}</b><span class="sub">${pct(M.gainPct)} on Fidelity's cost basis, not what you put in</span>` : ""}</div><div><b>${usd(M.feeYear)}</b><span class="sub">a year in fees (${M.feePct.toFixed(2)}%)</span></div></div>
     ${M.ref ? `<table class="inv-table"><tr><th>Today's basket, held over…</th><th class="n">Basket</th><th class="n">${esc(M.ref.symbol)}</th><th class="n">vs</th></tr>${row3("1 year", M.r1y, M.ref.r1y)}${M.r3y != null ? row3("3 years (a year)", M.r3y, M.ref.r3y) : ""}${M.r5y != null ? row3("5 years (a year)", M.r5y, M.ref.r5y) : ""}</table>
       <p class="sub">From Fidelity's file: how the stocks in the basket today did, against ${esc(M.ref.name.toLowerCase())}. It shows whether the basket tracks the index, not the account's own return, because Fidelity trades in and out to harvest losses.</p>` : ""}
     ${GM ? `<p><b>The account itself since ${fmtD(GM.from)}:</b> <span class="${cls(GM.you)}">${pct(GM.you)}</span> vs US market ${pct(GM.bench)}.</p>` : `<p class="sub">The account's own return against the US market starts with the next price update.</p>`}
-    <p class="sub">The point of direct indexing is the tax losses it harvests, and those aren't in a positions file. Add the year's realized losses from your 1099-B to judge whether they cover the ${M.feePct.toFixed(2)}% fee. Largest stock: ${esc(M.top.symbol)}, ${M.top.pct.toFixed(1)}% of the basket.</p></div>` : "";
+    <p class="sub">Fidelity's cost basis is ${usd(M.cost)}${M.invested ? `, ${usd(Math.abs(M.invested - M.cost))} ${M.invested > M.cost ? "below" : "above"} what you put in` : ""}. It isn't your return here: each harvested loss (a stock sold below cost and swapped for a similar one) lowers the basis with no money leaving, and the fee comes out of the account.</p>
+    ${M.harvested != null ? `<p><b>Losses harvested in ${M.year}: ${usd(M.harvested)}</b> against about ${usd(M.feeYear)} of fees. Used against capital gains (or up to $3,000 of income a year) they save roughly ${usd(M.harvested * 0.15)}–${usd(M.harvested * 0.37)} of tax, depending on your rate: that's what the fee buys.</p>` : `<p class="sub">The point of direct indexing is the losses it harvests: add this year's to judge whether they cover the ${M.feePct.toFixed(2)}% fee.</p>`}
+    <details class="inv-mgdin"${M.invested ? "" : " open"}><summary>${M.invested ? "Update" : "Add"} what you put in and the losses harvested</summary>
+      <div class="inv-mgdform"><label>Money put in, less any taken out <span class="sub">(the account's Performance or Activity page)</span><input type="number" min="0" step="1" data-iminv value="${M.invested ?? ""}" placeholder="e.g. 100000"></label>
+        <label>Losses harvested in ${M.year} <span class="sub">(Tax info → Realized gain/loss: the year's losses, as a positive number)</span><input type="number" min="0" step="1" data-imharv value="${M.harvested ?? ""}" placeholder="e.g. 6500"></label>
+        <button class="fm-btn" data-iact="mgdsave" data-k="${esc(M.keys[0])}">Save</button></div></details>
+    <p class="sub">Largest stock: ${esc(M.top.symbol)}, ${M.top.pct.toFixed(1)}% of the basket.</p></div>` : "";
   const tdTile = C.targetDate.length ? `<div class="fm-tile s2"><span class="fm-kicker">Target-date funds</span><h3 class="fm-name sm">${C.targetDate.length === 1 ? esc(C.targetDate[0].name) : "Your target-date funds"}</h3>
     ${C.targetDate.map((t) => `<div class="inv-td"><div class="inv-mrow"><div><b>${usd(t.usd)}</b><span class="sub">${t.share.toFixed(0)}% of everything · ${esc(t.accounts.join(", "))}</span></div>
       ${t.lt ? `<div><b>${t.stocksPct.toFixed(0)}% stocks</b><span class="sub">${(t.lt.bond || 0).toFixed(0)}% bonds · ${(t.lt.cash || 0).toFixed(0)}% cash · as of ${fmtD(t.lt.asOf)}</span></div>` : `<div><b class="down">Mix not set</b><span class="sub"><button class="fm-link" data-iact="step" data-k="upload">Add it from the fact sheet</button></span></div>`}</div>
@@ -341,6 +347,15 @@ export function wireInvest(root, D, ctx) {
         ...(gone?.last4 ? { skipAccounts: [...new Set([...(h.skipAccounts || []), k])] } : {}), updatedAt: new Date().toISOString() }), "family: investments account removed");
       flash(gone?.last4 ? "Removed, and left out of later uploads." : "Removed."); return draw();
     }
+    if (act === "mgdsave") {
+      const k = t.dataset.k, yr = today.slice(0, 4), inv = box.querySelector("[data-iminv]")?.value, harv = box.querySelector("[data-imharv]")?.value;
+      const n = (v) => (v === "" || v == null ? null : Math.round(Math.abs(+v)));
+      if (inv !== "" && !(+inv > 0)) return flash("Money put in should be a dollar amount above zero.", true);
+      await store.update("investments/holdings.json", null, (h) => ({ ...h, accounts: (h.accounts || []).map((a) => { if (a.key !== k) return a;
+        const { invested, harvested, ...rest } = a, hv = { ...(harvested || {}) }; if (n(harv) == null) delete hv[yr]; else hv[yr] = n(harv);
+        return { ...rest, ...(n(inv) ? { invested: n(inv) } : {}), ...(Object.keys(hv).length ? { harvested: hv } : {}) }; }), updatedAt: new Date().toISOString() }), "family: managed account, money put in");
+      flash("Saved."); return draw();
+    }
     if (act === "savelt") {
       const lt = cleanLT(F.invLT || {});
       if (!Object.keys(lt).length) return flash("Type the fund's split first.", true);
@@ -383,7 +398,8 @@ export function wireInvest(root, D, ctx) {
               h.positions = h.positions.filter((p) => p.account !== key); // this upload replaces this account only
               h.accounts = h.accounts.filter((a) => a.key !== key);
               const stocks = list.filter((p) => p.kind === "stock").length, managed = mgd[nk] ?? prev?.managed ?? (b === "fidelity" && stocks >= 50);
-              h.accounts.push({ key, broker: b, name, ...(tail ? { last4: tail } : {}), type: prev?.type || accountType(name), owner: own, country: list[0].country, ...(managed ? { managed: true } : {}) });
+              h.accounts.push({ key, broker: b, name, ...(tail ? { last4: tail } : {}), type: prev?.type || accountType(name), owner: own, country: list[0].country, ...(managed ? { managed: true } : {}),
+                ...(prev?.invested ? { invested: prev.invested } : {}), ...(prev?.harvested ? { harvested: prev.harvested } : {}) });
               for (const p of list) { const { accountName, acctTail, ...rest } = p; h.positions.push(Object.fromEntries(Object.entries({ ...rest, account: key }).filter(([, v]) => v !== undefined))); saved++; }
             }
             h.sources = { ...h.sources, [b]: { asOf: r.asOf, uploadedAt: now, by: me, count: saved } };
