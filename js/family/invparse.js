@@ -163,7 +163,13 @@ export async function parseZerodha(file, today = isoDay(new Date())) {
   const isX = /\.xlsx$/i.test(file.name) || (file.type || "").includes("spreadsheet");
   const sheets = isX ? await readXlsx(await file.arrayBuffer()) : { [file.name]: parseCSV(await file.text()) };
   const positions = [], warnings = [];
+  let asOf = today;
+  // Console's file has Equity, Mutual Funds and a "Combined" sheet repeating both: skip Combined
+  // whenever the others are there, so nothing counts twice.
+  const names = Object.keys(sheets), parts = names.filter((n) => /equity|mutual/i.test(n));
   for (const [name, rows] of Object.entries(sheets)) {
+    if (/combined/i.test(name) && parts.length) continue;
+    for (const r of rows.slice(0, 20)) { const m = (r || []).join(" ").match(/as on (\d{4}-\d{2}-\d{2})/i); if (m) asOf = m[1]; }
     const h = header(rows, [/^(symbol|instrument)$/, /^(average price|avg\. cost|avg cost|average cost)$/]);
     if (!h) continue;
     const mfSheet = /mutual/i.test(name);
@@ -180,13 +186,15 @@ export async function parseZerodha(file, today = isoDay(new Date())) {
       if (!qty || value == null) continue;
       const itype = String(r[c.itype] ?? ""), sector = String(r[c.sector] ?? "");
       const mf = mfSheet || /fund|mutual/i.test(itype) || /^INF/i.test(String(r[c.isin] ?? "")) && /fund|plan|growth|direct/i.test(sym);
-      positions.push({ broker: "zerodha", accountName: mf ? "Zerodha Coin · mutual funds" : "Zerodha · stocks", symbol: sym, isin: String(r[c.isin] ?? "").trim() || undefined,
+      if (positions.some((x) => x.isin && x.isin === String(r[c.isin] ?? "").trim() && x.kind === (mf ? "mf" : x.kind))) continue; // the same line twice
+      positions.push({ broker: "zerodha", accountName: mf ? "Zerodha Coin · mutual funds" : "Zerodha · demat", symbol: sym, isin: String(r[c.isin] ?? "").trim() || undefined,
         name: sym, kind: mf ? "mf" : /BEES$|ETF|IETF$|^N100$|^MON100$/i.test(sym) || /etf/i.test(sector) ? "etf" : "stock", sector: sector || undefined,
-        currency: "INR", country: "IN", quantity: round(qty, 4), price: round(price ?? value / qty, 4), value: round(value, 2), cost: avg != null ? round(avg * qty, 2) : null, asOf: today });
+        currency: "INR", country: "IN", quantity: round(qty, 4), price: round(price ?? value / qty, 4), value: round(value, 2), cost: avg ? round(avg * qty, 2) : null, asOf });
     }
   }
   if (!positions.length) warnings.push("Couldn't find Zerodha's holdings table. Download it from Console → Portfolio → Holdings.");
-  return { broker: "zerodha", asOf: today, positions, warnings };
+  for (const p of positions) p.asOf = asOf;
+  return { broker: "zerodha", asOf, positions, warnings };
 }
 
 const round = (v, d) => (v == null ? null : Math.round(v * 10 ** d) / 10 ** d);

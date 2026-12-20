@@ -105,7 +105,7 @@ function doingHTML(D, C, F) {
     ${C.holdings.slice(0, F.invAllHold ? 500 : 12).map((h) => { const code = /\d/.test(h.symbol) && /^[0-9A-Z]{9}$/.test(h.symbol), main = code ? h.name : h.symbol, sub = code ? h.symbol : h.name !== h.symbol ? h.name : "";
       return `<tr><td><b>${esc(main)}</b>${sub ? `<br><span class="sub">${esc(sub.slice(0, 48))}</span>` : ""}</td><td>${esc(h.accounts.join(", "))}</td><td>${h.basket ? "US stocks · managed" : esc(CLASS_LABEL[h.cls])}</td>
       <td class="n">${h.currency === "INR" ? `${inr(h.value)}<br><span class="sub">${usd(h.usd, true)}</span>` : usd(h.usd, true)}</td><td class="n">${h.share.toFixed(1)}%</td><td class="n ${cls(h.r1y)}">${pct(h.r1y)}</td><td class="n ${cls(h.gainPct)}">${pct(h.gainPct)}</td>
-      <td>${(h.kind === "stock" || h.cls === "employer") && h.share > maxS ? `<span class="inv-chip warn">over ${maxS}%</span>` : ""}${h.country === "IN" && h.kind === "mf" && P.usTaxpayer !== false ? `<span class="inv-chip warn">PFIC?</span>` : ""}</td></tr>`; }).join("")}</table></div>
+      <td>${(h.kind === "stock" || h.cls === "employer") && h.share > maxS ? `<span class="inv-chip warn">over ${maxS}%</span>` : ""}${h.country === "IN" && (h.kind === "mf" || h.kind === "etf") && P.usTaxpayer !== false ? `<span class="inv-chip warn">PFIC?</span>` : ""}</td></tr>`; }).join("")}</table></div>
     ${C.holdings.length > 12 ? `<button class="fm-link" data-iact="allhold">${F.invAllHold ? "Show the top 12" : `Show all ${C.holdings.length}`}</button>` : ""}
     <p class="sub">1-yr is each holding's own return over the last year, from Fidelity's file (Zerodha's file doesn't include it). Coming next: the 3- and 5-year projection, the quarterly Risk review and the Research desk.</p></div>`;
 
@@ -115,7 +115,7 @@ function doingHTML(D, C, F) {
 /* ── Update holdings ── */
 function uploadHTML(D, F, today) {
   const I = (F.invImport ||= {}), H = D.inv || {}, fx = fxOf(D);
-  const policy = D.invPolicy || suggestedPolicy(D.config, today);
+  const policy = D.invPolicy || suggestedPolicy(D.config, today, D.inv, fxOf(D)?.usdInr);
   const box = (b, label, how, accept) => {
     const r = I[b], src = H.sources?.[b];
     return `<div class="fm-tile s2 inv-up"><h3 class="fm-name sm">${label}</h3><p class="sub">${how}</p>
@@ -133,7 +133,7 @@ function uploadHTML(D, F, today) {
       <p class="sub">Nothing is saved yet. Set whose each account is (or leave it out), mark the one Fidelity manages for you, and fix any "Kind" that's wrong. Your choices are remembered for next month.</p>
       ${!policy.employer ? `<label class="inv-emp">Your employer's ticker, for ESPP and RSU shares <input type="text" data-iempup value="${esc(F.invEmp || "")}" placeholder="e.g. ACME" style="text-transform:uppercase"><span class="sub">Counts it as employer stock and keeps it out of any managed basket.</span></label>` : ""}
       ${groups.map((g) => { const list = all.filter((p) => `${p.broker}:${slug(p.accountName)}` === g), name = list[0].accountName;
-        const own = F.invOwner?.[g] || ((H.skipAccounts || []).includes(g) ? "skip" : accts[g]?.owner) || (accountType(name) === "youth" ? "skip" : "lokesh");
+        const own = F.invOwner?.[g] || ((H.skipAccounts || []).includes(g) ? "skip" : accts[g]?.owner) || (accountType(name) === "youth" ? "skip" : /JOINT/i.test(name) ? "both" : "lokesh");
         const stocks = list.filter((p) => p.kind === "stock").length, mgd = F.invManaged?.[g] ?? accts[g]?.managed ?? (list[0].broker === "fidelity" && stocks >= 50);
         return `<div class="inv-acct"><div class="inv-acct-h"><b>${esc(name)}</b><span class="sub">${esc(ACCOUNT_TYPES[accountType(name)] || "")} · ${list.length} holdings · ${list[0].currency === "INR" ? inr(list.reduce((t, p) => t + p.value, 0)) : usd(list.reduce((t, p) => t + p.value, 0))}</span>
           ${list[0].broker === "fidelity" && stocks >= 5 ? `<label class="inv-mgd"><input type="checkbox" data-imgd="${esc(g)}"${mgd ? " checked" : ""}> Managed by Fidelity (FidFolios)</label>` : ""}
@@ -169,7 +169,7 @@ function uploadHTML(D, F, today) {
 
 /* ── Our policy ── */
 function policyHTML(D, F, today) {
-  const P = (F.invPol ||= structuredClone(D.invPolicy || suggestedPolicy(D.config, today)));
+  const P = (F.invPol ||= structuredClone(D.invPolicy || suggestedPolicy(D.config, today, D.inv, fxOf(D)?.usdInr)));
   const tsum = P.targets.reduce((t, x) => t + (+x.target || 0), 0);
   return `<div class="fm-bento"><div class="fm-tile s4 inv-pol">
     <h3 class="fm-name sm">Our investment policy</h3>
@@ -284,7 +284,7 @@ export function wireInvest(root, D, ctx) {
             h.positions = h.positions.filter((p) => !keys.has(p.account));
             for (const key of keys) {
               const list = r.positions.filter((p) => `${b}:${slug(p.accountName)}` === key), name = list[0].accountName, prev = h.accounts.find((a) => a.key === key);
-              const own = owner[key] || ((h.skipAccounts || []).includes(key) ? "skip" : prev?.owner) || (accountType(name) === "youth" ? "skip" : "lokesh");
+              const own = owner[key] || ((h.skipAccounts || []).includes(key) ? "skip" : prev?.owner) || (accountType(name) === "youth" ? "skip" : /JOINT/i.test(name) ? "both" : "lokesh");
               h.accounts = h.accounts.filter((a) => a.key !== key);
               if (own === "skip") { h.skipAccounts = [...new Set([...(h.skipAccounts || []), key])]; continue; }
               h.skipAccounts = (h.skipAccounts || []).filter((k) => k !== key);
@@ -301,8 +301,10 @@ export function wireInvest(root, D, ctx) {
           h.updatedAt = now;
           return h;
         }, `family: investments holdings ${today}`);
-        if (F.invEmp) await store.update("investments/policy.json", null, (p) => ({ ...(p || suggestedPolicy(D.config, today)), employer: F.invEmp, updatedAt: now }), "family: investment policy (employer)");
-        const D2 = ctx.data(), C2 = computeInvest(D2, today);
+        let D2 = ctx.data();
+        // The suggested policy is worked out from the holdings just saved (e.g. today's India share).
+        if (F.invEmp) { await store.update("investments/policy.json", null, (p) => ({ ...(p || suggestedPolicy(D2.config, today, D2.inv, fxOf(D2)?.usdInr)), employer: F.invEmp, updatedAt: now }), "family: investment policy (employer)"); D2 = ctx.data(); }
+        const C2 = computeInvest(D2, today);
         if (C2) await store.update("investments/snapshots.json", { snapshots: [] }, (s) => ({ snapshots: [...(s.snapshots || []).filter((x) => x.date !== today), snapshotOf(C2, D2, today)] }), "family: investments snapshot");
         F.invImport = {}; F.invOwner = {}; F.invCls = {}; F.invManaged = {}; F.invLT = {}; F.invEmp = undefined; F.invStep = "doing";
         flash("Holdings saved.");

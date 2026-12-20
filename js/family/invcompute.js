@@ -5,20 +5,26 @@ import { CLASSES, classify } from "./invparse.js";
 const ageOn = (birthYear, today) => +today.slice(0, 4) - birthYear;
 
 // A starting policy, until they approve their own: bonds grow with age, the rest stays stocks.
-export function suggestedPolicy(cfg, today) {
+// India starts from where you are today (how much to keep in rupees is your call, not a formula).
+export function suggestedPolicy(cfg, today, H = null, fx = null) {
   const me = (cfg?.finance?.retirement?.people || []).find((p) => p.id === "lokesh");
   const age = me?.birthYear ? ageOn(me.birthYear, today) : 45;
   const bond = Math.min(40, Math.max(10, Math.round((age - 30) / 5) * 5));
-  const cash = 3, india = 12, intl = 15, us = 100 - bond - cash - india - intl;
+  let india = 12;
+  if (H?.positions?.length && fx) {
+    const usdOf = (p) => (p.currency === "INR" ? p.value / fx : p.value), all = H.positions.reduce((t, p) => t + usdOf(p), 0);
+    if (all) india = Math.round(H.positions.filter((p) => p.country === "IN").reduce((t, p) => t + usdOf(p), 0) / all * 100);
+  }
+  const cash = 3, intl = 15, us = 100 - bond - cash - india - intl;
   const band = (t, w) => ({ target: t, min: Math.max(0, t - w), max: t + w });
   return {
     status: "suggested", employer: "", usTaxpayer: true,
     targets: [
-      { class: "us", ...band(us, 5) }, { class: "intl", ...band(intl, 5) }, { class: "india", ...band(india, 4) },
+      { class: "us", ...band(us, 5) }, { class: "intl", ...band(intl, 5) }, { class: "india", ...band(india, india < 5 ? 3 : 4) },
       { class: "bond", ...band(bond, 5) }, { class: "cash", target: cash, min: 2, max: 6 },
       { class: "employer", target: 0, min: 0, max: 10 }, { class: "mixed", target: 0, min: 0, max: 100 }, { class: "other", target: 0, min: 0, max: 5 },
     ],
-    rules: { maxSingleStock: 10, indiaMin: 8, indiaMax: 20 },
+    rules: { maxSingleStock: 10, indiaMin: Math.max(0, india - (india < 5 ? 3 : 4)), indiaMax: india + (india < 5 ? 3 : 8) },
   };
 }
 
@@ -38,8 +44,8 @@ export function fxOf(D) {
 export function computeInvest(D, today) {
   const H = D.inv, cfg = D.config;
   if (!H?.positions?.length) return null;
-  const policy = D.invPolicy || suggestedPolicy(cfg, today);
   const fx = fxOf(D), rate = fx?.usdInr || null;
+  const policy = D.invPolicy?.targets ? D.invPolicy : { ...suggestedPolicy(cfg, today, H, rate), ...(D.invPolicy?.employer ? { employer: D.invPolicy.employer } : {}) };
   const accts = Object.fromEntries((H.accounts || []).map((a) => [a.key, a]));
   const pos = H.positions.map((p0) => {
     const p = priced(p0, D.invPrices);
@@ -132,8 +138,11 @@ export function computeInvest(D, today) {
     const age = Math.round((Date.parse(today) - Date.parse(s.asOf)) / 86400000);
     if (age > 35) house.push({ level: "warn", title: `${label} holdings are ${age} days old`, text: "Upload this month's file on Update holdings." });
   }
-  if (policy.usTaxpayer !== false && pos.some((p) => p.country === "IN" && p.kind === "mf"))
-    house.push({ level: "warn", title: "Indian mutual funds held by US taxpayers", text: "These are usually PFICs for US tax (Form 8621). Confirm the reporting with a cross-border tax adviser." });
+  // Indian mutual funds and Indian ETFs are both pooled funds: usually PFICs for US taxpayers.
+  // Individual Indian company shares are not.
+  const pfic = pos.filter((p) => p.country === "IN" && (p.kind === "mf" || p.kind === "etf"));
+  if (policy.usTaxpayer !== false && pfic.length)
+    house.push({ level: "warn", title: "Indian funds and ETFs held by US taxpayers", text: `${pfic.length} holding${pfic.length === 1 ? "" : "s"} (${pfic.slice(0, 4).map((p) => p.symbol).join(", ")}${pfic.length > 4 ? "…" : ""}) are Indian-domiciled funds, usually PFICs for US tax (Form 8621 each year). Individual Indian company shares aren't. Confirm with a cross-border tax adviser.` });
   const inUsd = side(ind, "USD").value;
   if (policy.usTaxpayer !== false && inUsd > 10000)
     house.push({ level: "info", title: "FBAR / FATCA", text: "Indian accounts total over $10,000: FinCEN 114 (FBAR) is due April 15; check Form 8938 too." });
