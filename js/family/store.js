@@ -25,6 +25,11 @@ export const FILES = {
   kids: ["kids.json", {}],
   home: ["home.json", { activities: [] }],
   growth: ["growth.json", { items: [] }],
+  // Investments tab (its own tab; the Money tab doesn't read these)
+  inv: ["investments/holdings.json", null],
+  invPolicy: ["investments/policy.json", null],
+  invSnapshots: ["investments/snapshots.json", { snapshots: [] }],
+  invPrices: ["investments/prices.json", null],
 };
 
 export class FamilyStore {

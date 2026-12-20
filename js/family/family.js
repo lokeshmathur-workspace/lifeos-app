@@ -15,6 +15,7 @@ import { fireRoutine, RoutineError } from "../learning/routine.js";
 import { todayISO } from "../dateutil.js";
 import { flash } from "../flash.js";
 import { APP_VERSION } from "../version.js";
+import { investHTML, wireInvest } from "./invest.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -22,7 +23,7 @@ const fmtD = (iso, o = { month: "short", day: "numeric" }) => (iso ? new Date(is
 const usd = (n) => (n == null ? "–" : `$${Math.round(n).toLocaleString("en-US")}`);
 const monShort = (ym) => new Date(ym + "-15T12:00:00").toLocaleDateString("en-US", { month: "short" });
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-const TABS = [["week", "This week"], ["hq", "Overview"], ["money", "Money"], ["us", "Us"], ["growth", "Growth"], ["nutrition", "Nutrition"], ["kids", "Kids"], ["home", "Home"], ["past", "Looking back"]];
+const TABS = [["week", "This week"], ["hq", "Overview"], ["money", "Money"], ["invest", "Investments"], ["us", "Us"], ["growth", "Growth"], ["nutrition", "Nutrition"], ["kids", "Kids"], ["home", "Home"], ["past", "Looking back"]];
 const KINDS = { book: "Book", podcast: "Podcast", article: "Article", video: "Video", thought: "My own thought" };
 const AREAS = { money: "Money", us: "Us", growth: "Growth", health: "Nutrition", nutrition: "Nutrition", kids: "Kids", home: "Home" };
 const DIRS = { better: ["Better", "up"], worse: ["Slipping", "down"], steady: ["Steady", "flat"] };
@@ -75,7 +76,7 @@ function draw() {
   if (F.tab === "health") F.tab = "nutrition"; // the old Health tab
   // Opens on "This week" during the week, and on Overview (the week compiled) on Growing Together day.
   if (!F.tab) F.tab = meetDates(D, C.today).isToday ? "hq" : "week";
-  const body = F.walk ? walk : F.kidFocus ? kidFocus : F.growFocus ? growthFocus : F.usFocus ? (D, C) => usFocus(D, C, D.rel || {}, F.me, F.me === "lokesh" ? "archana" : "lokesh") : { week, hq, money, us, growth, nutrition, kids, home, past }[F.tab] || hq;
+  const body = F.walk ? walk : F.kidFocus ? kidFocus : F.growFocus ? growthFocus : F.usFocus ? (D, C) => usFocus(D, C, D.rel || {}, F.me, F.me === "lokesh" ? "archana" : "lokesh") : { week, hq, money, invest: (D, C) => investHTML(D, F, C.today), us, growth, nutrition, kids, home, past }[F.tab] || hq;
   const main = $("#main");
   main.innerHTML = `<div class="fam">
     <div class="fm-top"><div class="fm-hello"><p class="fm-eyebrow">${esc(C.name("lokesh"))} &amp; ${esc(C.name("archana"))} · family</p><h1>Week of ${fmtD(C.week, { month: "long", day: "numeric" })}</h1><p class="fm-sub">Signed in as ${esc(C.name(F.me))}</p></div></div>
@@ -85,6 +86,7 @@ function draw() {
   </div>`;
   wire(main.firstElementChild, D, C);
   if (F.tab === "money") wireRetire(main);
+  if (F.tab === "invest") wireInvest(main, D, { F, store: ctx.store, draw, flash, today: C.today, me: F.me, data });
   unstash(main);
 }
 
