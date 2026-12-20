@@ -31,14 +31,26 @@ const OWNERS = [["lokesh", "Lokesh"], ["archana", "Archana"], ["both", "Joint"]]
 const SKIP = ["skip", "Leave out (not ours)"];
 const LT_KEYS = [["us", "US stocks"], ["intl", "Intl stocks"], ["bond", "Bonds"], ["cash", "Cash"], ["other", "Other"]];
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-// Accounts are keyed by broker, owner and name, so two logins with a "Traditional IRA" each stay apart.
+// Accounts are keyed by broker, name and the account number's last 4 (Fidelity), so one login's
+// three "Individual - TOD" accounts stay apart and an account both logins can see counts once.
+// Without the last 4 (Zerodha), by broker, owner and name, so two logins' "Traditional IRA" stay apart.
 const nameKey = (b, name) => `${b}:${slug(name)}`;
 const acctKey = (b, owner, name) => `${b}:${owner}:${slug(name)}`;
-// Whose a new account is: the owner of a saved account with the same name, else the joint/youth
-// guess, else whoever is uploading.
-function defaultOwner(H, b, name, me) {
-  if ((H.skipAccounts || []).includes(nameKey(b, name))) return "skip";
-  const same = (H.accounts || []).filter((a) => a.broker === b && slug(a.name) === slug(name));
+const keyFor = (b, owner, name, tail) => (tail ? `${b}:${slug(name)}:${tail.toLowerCase()}` : acctKey(b, owner, name));
+const groupKey = (p) => (p.acctTail ? keyFor(p.broker, "", p.accountName, p.acctTail) : nameKey(p.broker, p.accountName));
+const withTail = (name, tail) => (tail ? `${name} ··${tail}` : name);
+// Saved before accounts carried their last 4: one entry may hold several same-named accounts.
+const legacyOf = (H, b, name) => (H.accounts || []).filter((a) => a.broker === b && !a.last4 && slug(a.name) === slug(name) && b === "fidelity");
+// Whose a new account is: the owner of the same saved account, else of a saved account with the
+// same name, else the joint/youth guess, else whoever is uploading.
+function defaultOwner(H, b, name, me, tail) {
+  const skip = H.skipAccounts || [];
+  if (skip.includes(nameKey(b, name)) || (tail && skip.includes(keyFor(b, "", name, tail)))) return "skip";
+  const exact = tail && (H.accounts || []).find((a) => a.key === keyFor(b, "", name, tail));
+  if (exact) return exact.owner;
+  // With the last 4, a same-named account with other digits is a different account: no guessing
+  // from names (it would let Archana's upload pick Lokesh's old entry and replace it).
+  const same = tail ? [] : (H.accounts || []).filter((a) => a.broker === b && slug(a.name) === slug(name));
   if (same.length === 1) return same[0].owner;
   if (same.some((a) => a.owner === me)) return me;
   return accountType(name) === "youth" ? "skip" : /JOINT/i.test(name) ? "both" : me || "lokesh";
@@ -133,7 +145,7 @@ function uploadHTML(D, F, today) {
   const box = (b, label, how, accept) => {
     const r = I[b], src = H.sources?.[b];
     return `<div class="fm-tile s2 inv-up"><h3 class="fm-name sm">${label}</h3><p class="sub">${how}</p>
-      <label class="inv-drop" data-drop="${b}"><input type="file" accept="${accept}" data-ifile="${b}" hidden><b>${r ? `${esc(r.fileName)} · ${r.positions.length} holdings` : "Choose or drop the file"}</b><span class="sub">${src ? `Last upload: ${fmtD(src.asOf)} · ${src.count} holdings` : "Not uploaded yet"}</span></label>
+      <label class="inv-drop" data-drop="${b}"><input type="file" accept="${accept}" data-ifile="${b}" hidden><b>${r ? `${esc(r.fileName)} · ${r.positions.length} holdings` : "Choose or drop the file"}</b><span class="sub" style="display:block">${src ? `Last upload: ${fmtD(src.asOf)} · ${src.count} holdings` : "Not uploaded yet"}</span></label>
       ${r?.warnings?.length ? `<p class="inv-err">${r.warnings.map(esc).join(" ")}</p>` : ""}${r?.error ? `<p class="inv-err">${esc(r.error)}</p>` : ""}</div>`;
   };
   const ready = ["fidelity", "zerodha"].filter((b) => I[b]?.positions?.length);
@@ -142,27 +154,36 @@ function uploadHTML(D, F, today) {
   const pol = { ...policy, employer: F.invEmp ?? policy.employer };
   const preview = ready.length ? (() => {
     const all = ready.flatMap((b) => I[b].positions);
-    const groups = [...new Set(all.map((p) => nameKey(p.broker, p.accountName)))];
+    const groups = [...new Set(all.map(groupKey))];
+    const ownerOf = (g) => { const p = all.find((x) => groupKey(x) === g); return F.invOwner?.[g] || defaultOwner(H, p.broker, p.accountName, F.me, p.acctTail); };
+    // an old combined entry is replaced when any account of that name in this file has its owner
+    const replaced = (b, name, owner) => groups.some((g) => { const p = all.find((x) => groupKey(x) === g); return p.acctTail && p.broker === b && slug(p.accountName) === slug(name) && ownerOf(g) === owner; });
     return `<div class="fm-tile s4"><h3 class="fm-name sm">Check before saving</h3>
       <p class="sub">Nothing is saved yet. Set whose each account is (or leave it out), mark the one Fidelity manages for you, and fix any "Kind" that's wrong. Your choices are remembered for next month.</p>
       ${!policy.employer ? `<label class="inv-emp">Your employer's ticker, for ESPP and RSU shares <input type="text" data-iempup value="${esc(F.invEmp || "")}" placeholder="e.g. ACME" style="text-transform:uppercase"><span class="sub">Counts it as employer stock and keeps it out of any managed basket.</span></label>` : ""}
-      ${groups.map((g) => { const list = all.filter((p) => nameKey(p.broker, p.accountName) === g), name = list[0].accountName;
-        const own = F.invOwner?.[g] || defaultOwner(H, list[0].broker, name, F.me);
-        const prev = accts[acctKey(list[0].broker, own, name)], others = (H.accounts || []).filter((a) => a.broker === list[0].broker && slug(a.name) === slug(name) && a.owner !== own);
+      ${groups.map((g) => { const list = all.filter((p) => groupKey(p) === g), name = list[0].accountName, tail = list[0].acctTail, b0 = list[0].broker;
+        const own = F.invOwner?.[g] || defaultOwner(H, b0, name, F.me, tail);
+        const prev = accts[keyFor(b0, own, name, tail)], legacy = tail && own !== "skip" ? legacyOf(H, b0, name).filter((a) => a.owner === own) : [];
+        const others = tail ? [] : (H.accounts || []).filter((a) => a.broker === b0 && slug(a.name) === slug(name) && a.owner !== own);
+        const who = (k) => esc((OWNERS.find(([x]) => x === k) || [, k])[1]);
         const stocks = list.filter((p) => p.kind === "stock").length, mgd = F.invManaged?.[g] ?? prev?.managed ?? (list[0].broker === "fidelity" && stocks >= 50);
-        return `<div class="inv-acct"><div class="inv-acct-h"><b>${esc(name)}</b><span class="sub">${esc(ACCOUNT_TYPES[accountType(name)] || "")} · ${list.length} holdings · ${list[0].currency === "INR" ? inr(list.reduce((t, p) => t + p.value, 0)) : usd(list.reduce((t, p) => t + p.value, 0))}</span>
+        return `<div class="inv-acct"><div class="inv-acct-h"><b>${esc(withTail(name, tail))}</b><span class="sub">${esc(ACCOUNT_TYPES[accountType(name)] || "")} · ${list.length} holdings · ${list[0].currency === "INR" ? inr(list.reduce((t, p) => t + p.value, 0)) : usd(list.reduce((t, p) => t + p.value, 0))}</span>
           ${list[0].broker === "fidelity" && stocks >= 5 ? `<label class="inv-mgd"><input type="checkbox" data-imgd="${esc(g)}"${mgd ? " checked" : ""}> Managed by Fidelity (FidFolios)</label>` : ""}
           <label class="inv-own">Whose<select data-iown="${esc(g)}">${[...OWNERS, SKIP].map(([k, l]) => `<option value="${k}"${k === own ? " selected" : ""}>${l}</option>`).join("")}</select></label></div>
-          ${prev && own !== "skip" ? (() => { const n = (H.positions || []).filter((p) => p.account === prev.key), v = n.reduce((t, p) => t + (p.value || 0), 0);
-            return `<p class="inv-note">This replaces ${esc((OWNERS.find(([k]) => k === own) || [, own])[1])}'s saved "${esc(name)}" (${prev.country === "IN" ? inr(v) : usd(v)}, ${fmtD(n.map((p) => p.asOf).sort()[0])}). If this file is someone else's account, change Whose.</p>`; })() : ""}
-          ${others.length && own !== "skip" ? `<p class="sub">Already saved: an account with this name for ${others.map((a) => esc((OWNERS.find(([k]) => k === a.owner) || [, a.owner])[1])).join(" and ")}. This one is kept separately as ${esc((OWNERS.find(([k]) => k === own) || [, own])[1])}'s.</p>` : ""}
+          ${prev && own !== "skip" && !tail ? (() => { const n = (H.positions || []).filter((p) => p.account === prev.key), v = n.reduce((t, p) => t + (p.value || 0), 0);
+            return `<p class="inv-note">This replaces ${who(own)}'s saved "${esc(name)}" (${prev.country === "IN" ? inr(v) : usd(v)}, ${fmtD(n.map((p) => p.asOf).sort()[0])}). If this file is someone else's account, change Whose.</p>`; })() : ""}
+          ${prev && tail && own !== "skip" && prev.owner !== own ? `<p class="inv-note">Saved as ${who(prev.owner)}'s. Saving makes it ${who(own)}'s.</p>` : ""}
+          ${tail && own !== "skip" && !legacy.length && legacyOf(H, b0, name).some((a) => !replaced(b0, name, a.owner)) ? (() => { const left = legacyOf(H, b0, name).filter((a) => !replaced(b0, name, a.owner)).map((a) => who(a.owner)).join(" and ");
+            return `<p class="inv-note">An older "${esc(name)}" saved as ${left}'s, from before same-named accounts were told apart, stays until ${left}'s next upload replaces it. If it held this account too, this account counts twice until then.</p>`; })() : ""}
+          ${legacy.length ? `<p class="sub">Replaces the "${esc(name)}" saved before same-named accounts were told apart (${legacy.reduce((t, a) => t + (H.positions || []).filter((p) => p.account === a.key).length, 0)} holdings, all such accounts together).</p>` : ""}
+          ${others.length && own !== "skip" ? `<p class="sub">Already saved: an account with this name for ${others.map((a) => who(a.owner)).join(" and ")}. This one is kept separately as ${who(own)}'s.</p>` : ""}
           ${own === "skip" ? `<p class="sub">Left out: nothing from this account is saved or counted.</p>` : `<details class="inv-rows"${list.length > 25 ? "" : " open"}><summary>${list.length} holdings${mgd ? ` · <span data-imcount>${list.filter((p) => p.kind === "stock" && classify(p, pol, ov) !== "employer").length}</span> stocks in the managed basket` : ""}</summary>
           <div class="fam-scroll"><table class="inv-table"><tr><th>Holding</th><th class="n">Qty</th><th class="n">Value</th><th class="n">Cost</th><th>Kind</th></tr>
           ${list.map((p) => { const k = p.isin || p.symbol, c = classify(p, pol, ov);
             return `<tr${p.kind === "stock" ? " data-istock" : ""}><td><b>${esc(p.symbol)}</b>${p.name !== p.symbol ? `<br><span class="sub">${esc(p.name.slice(0, 50))}</span>` : ""}</td><td class="n">${p.quantity?.toLocaleString("en-US", { maximumFractionDigits: 3 }) ?? "–"}</td>
               <td class="n">${p.currency === "INR" ? inrFull(p.value) : usd(p.value)}</td><td class="n">${p.cost == null ? "–" : p.currency === "INR" ? inrFull(p.cost) : usd(p.cost)}</td>
               <td><select data-icls="${esc(k)}">${CLASSES.map(([v, l]) => `<option value="${v}"${v === c ? " selected" : ""}>${l}</option>`).join("")}</select></td></tr>`; }).join("")}</table></div></details>`}</div>`; }).join("")}
-      <div class="inv-save"><span class="sub">Saved to the private Family repo: ticker or ISIN, name, quantity, price, value, cost and the account's name. Never saved: the file itself, account or client numbers, PAN, or individual trades.</span>
+      <div class="inv-save"><span class="sub">Saved to the private Family repo: ticker or ISIN, name, quantity, price, value, cost, the account's name and its number's last 4 (to tell same-named accounts apart). Never saved: the file itself, full account or client numbers, PAN, or individual trades.</span>
         <button class="fm-btn pri" data-iact="save"${F.invSaving ? " disabled" : ""}>${F.invSaving ? "Saving…" : "Save these holdings"}</button></div></div>`;
   })() : "";
   // Target-date funds: today's mix, from the fund's fact sheet (once a quarter)
@@ -179,7 +200,7 @@ function uploadHTML(D, F, today) {
     ${D.inv ? `<div class="inv-save"><span class="sub">Should add up to 100%.</span><button class="fm-btn" data-iact="savelt">Save the mix</button></div>` : `<p class="sub">Saved with the holdings.</p>`}</div>` : "";
   const saved = (H.accounts || []).length ? `<div class="fm-tile s4"><h3 class="fm-name sm">Saved accounts</h3><p class="sub">Each upload refreshes the accounts in its file. Remove one you no longer have.</p>
     <table class="inv-table">${H.accounts.map((a) => { const n = (H.positions || []).filter((p) => p.account === a.key), v = n.reduce((t, p) => t + (p.value || 0), 0), d = n.map((p) => p.asOf).sort()[0];
-      return `<tr><td><b>${esc(a.name)}</b><br><span class="sub">${esc((OWNERS.find(([k]) => k === a.owner) || [, a.owner])[1])} · ${esc(ACCOUNT_TYPES[a.type] || a.type)}${a.managed ? " · managed by Fidelity" : ""}</span></td><td class="n">${a.country === "IN" ? inr(v) : usd(v, true)}</td><td>${fmtD(d)}</td>
+      return `<tr><td><b>${esc(withTail(a.name, a.last4))}</b><br><span class="sub">${esc((OWNERS.find(([k]) => k === a.owner) || [, a.owner])[1])} · ${esc(ACCOUNT_TYPES[a.type] || a.type)}${a.managed ? " · managed by Fidelity" : ""}</span></td><td class="n">${a.country === "IN" ? inr(v) : usd(v, true)}</td><td>${fmtD(d)}</td>
         <td class="n">${F.invRm === a.key ? `<button class="fm-btn sm" data-iact="rmacct" data-k="${esc(a.key)}">Remove it</button> <button class="fm-link" data-iact="rmcancel">Keep</button>` : `<button class="fm-link" data-iact="rmask" data-k="${esc(a.key)}">Remove</button>`}</td></tr>`; }).join("")}</table></div>` : "";
   const fxBox = `<div class="fm-tile s4 inv-fx"><div><b>₹ per $</b> <span class="sub">${fx ? `${fx.usdInr.toFixed(2)} · ${esc(fx.source || "")} · ${fmtD(fx.date)}` : "not set"}${F.fxAuto ? ` · today's rate ${F.fxAuto.rate.toFixed(2)} (${esc(F.fxAuto.source)})` : ""}</span></div>
     <div class="inv-fxrow"><input type="number" step="0.01" min="40" max="200" data-ifx value="${F.invFx ?? (F.fxAuto?.rate ?? fx?.usdInr ?? "")}" placeholder="e.g. 85.10"><span class="sub">Saved with the holdings. The Sunday routine keeps it current.</span></div></div>`;
@@ -334,23 +355,28 @@ export function wireInvest(root, D, ctx) {
             const r = I[b]; if (!r?.positions?.length) continue;
             // An upload replaces only the accounts in that file, so a second login (e.g. Archana's) adds to it.
             let saved = 0;
-            for (const nk of new Set(r.positions.map((p) => nameKey(b, p.accountName)))) {
-              const list = r.positions.filter((p) => nameKey(b, p.accountName) === nk), name = list[0].accountName;
-              const own = owner[nk] || defaultOwner(h, b, name, me);
+            // Saved before accounts carried their last 4: the old combined entry is replaced by this file's.
+            const h00 = { accounts: [...h.accounts] }; // decide owners against what was saved before this upload
+            for (const nk of new Set(r.positions.map(groupKey))) {
+              const list = r.positions.filter((p) => groupKey(p) === nk), name = list[0].accountName, tail = list[0].acctTail;
+              const own = owner[nk] || defaultOwner({ ...h, accounts: h00.accounts }, b, name, me, tail);
+              // only the same person's old entry: Archana's "Traditional IRA" never replaces Lokesh's
+              const legacy = new Set(tail ? legacyOf(h, b, name).filter((a) => a.owner === own).map((a) => a.key) : []);
+              if (legacy.size) { h.positions = h.positions.filter((p) => !legacy.has(p.account)); h.accounts = h.accounts.filter((a) => !legacy.has(a.key)); }
               if (own === "skip") {
                 h.skipAccounts = [...new Set([...(h.skipAccounts || []), nk])];
-                // anything saved earlier under this name goes too
-                const gone = new Set(h.accounts.filter((a) => a.broker === b && slug(a.name) === slug(name)).map((a) => a.key));
+                // anything saved earlier as this account goes too
+                const gone = new Set(h.accounts.filter((a) => a.broker === b && (tail ? a.key === nk : slug(a.name) === slug(name))).map((a) => a.key));
                 h.positions = h.positions.filter((p) => !gone.has(p.account)); h.accounts = h.accounts.filter((a) => !gone.has(a.key));
                 continue;
               }
-              h.skipAccounts = (h.skipAccounts || []).filter((k) => k !== nk);
-              const key = acctKey(b, own, name), prev = h.accounts.find((a) => a.key === key);
+              h.skipAccounts = (h.skipAccounts || []).filter((k) => k !== nk && k !== nameKey(b, name));
+              const key = keyFor(b, own, name, tail), prev = h.accounts.find((a) => a.key === key);
               h.positions = h.positions.filter((p) => p.account !== key); // this upload replaces this account only
               h.accounts = h.accounts.filter((a) => a.key !== key);
               const stocks = list.filter((p) => p.kind === "stock").length, managed = mgd[nk] ?? prev?.managed ?? (b === "fidelity" && stocks >= 50);
-              h.accounts.push({ key, broker: b, name, type: prev?.type || accountType(name), owner: own, country: list[0].country, ...(managed ? { managed: true } : {}) });
-              for (const p of list) { const { accountName, ...rest } = p; h.positions.push(Object.fromEntries(Object.entries({ ...rest, account: key }).filter(([, v]) => v !== undefined))); saved++; }
+              h.accounts.push({ key, broker: b, name, ...(tail ? { last4: tail } : {}), type: prev?.type || accountType(name), owner: own, country: list[0].country, ...(managed ? { managed: true } : {}) });
+              for (const p of list) { const { accountName, acctTail, ...rest } = p; h.positions.push(Object.fromEntries(Object.entries({ ...rest, account: key }).filter(([, v]) => v !== undefined))); saved++; }
             }
             h.sources = { ...h.sources, [b]: { asOf: r.asOf, uploadedAt: now, by: me, count: saved } };
           }

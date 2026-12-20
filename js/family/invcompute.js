@@ -46,7 +46,8 @@ export function computeInvest(D, today) {
   if (!H?.positions?.length) return null;
   const fx = fxOf(D), rate = fx?.usdInr || null;
   const policy = D.invPolicy?.targets ? D.invPolicy : { ...suggestedPolicy(cfg, today, H, rate), ...(D.invPolicy?.employer ? { employer: D.invPolicy.employer } : {}) };
-  const accts = Object.fromEntries((H.accounts || []).map((a) => [a.key, a]));
+  const nameCount = (H.accounts || []).reduce((o, a) => ((o[`${a.broker}:${a.name}`] = (o[`${a.broker}:${a.name}`] || 0) + 1), o), {});
+  const accts = Object.fromEntries((H.accounts || []).map((a) => [a.key, a.last4 && nameCount[`${a.broker}:${a.name}`] > 1 ? { ...a, name: `${a.name} ··${a.last4}` } : a]));
   const pos = H.positions.map((p0) => {
     const p = priced(p0, D.invPrices);
     const cls = classify(p, policy, H.classOverrides || {});

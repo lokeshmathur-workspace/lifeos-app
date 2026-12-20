@@ -116,8 +116,13 @@ const isoDay = (d) => d.toISOString().slice(0, 10);
 export function parseFidelity(text, today = isoDay(new Date())) {
   const rows = parseCSV(text);
   const h = header(rows, ["symbol", /^(current value|quantity)$/]);
-  if (!h) throw new Error("Couldn't find Fidelity's positions table. Download it from Portfolio → Positions → Download.");
-  const c = { acct: h.at("account name", "account"), sym: h.at("symbol"), desc: h.at("description"), qty: h.at("quantity"), price: h.at("last price"),
+  if (!h) {
+    // A positions file saved from another view (Performance, Fund details…) has the accounts and
+    // symbols but no quantities or values.
+    if (header(rows, ["symbol", "account name"])) throw new Error("This file has no quantities or values: it was downloaded from another view of Positions. On Fidelity's Positions page, switch the view (top left) to Overview, or any view showing Quantity and Current value, then download again.");
+    throw new Error("Couldn't find Fidelity's positions table. Download it from Portfolio → Positions → Download.");
+  }
+  const c = { acctNo: h.at("account number"), acct: h.at("account name", "account"), sym: h.at("symbol"), desc: h.at("description"), qty: h.at("quantity"), price: h.at("last price"),
     value: h.at("current value"), cost: h.at("cost basis total", "cost basis"), type: h.at("type"),
     r1: h.at("1 year"), r3: h.at("3 year"), r5: h.at("5 year"), rating: h.at("morningstar overall rating"), income: h.at("est. annual income") };
   let asOf = today;
@@ -140,7 +145,10 @@ export function parseFidelity(text, today = isoDay(new Date())) {
     const symbol = symRaw.replace(/\*+$/, "") || desc.toUpperCase();
     const cash = /\*\*$/.test(symRaw) || /money market|core position|fdic|^cash$/i.test(desc);
     const qty = cash ? value : num(r[c.qty]), price = cash ? 1 : num(r[c.price]) ?? (qty ? value / qty : null);
-    positions.push({ broker: "fidelity", accountName: String(r[c.acct] ?? "").trim() || "Fidelity", symbol, name: desc || symbol,
+    // Only the last 4 characters of the account number are kept (as Fidelity's own screens show
+    // them), to tell apart two accounts with the same name. The full number is never kept.
+    const tail = c.acctNo >= 0 ? String(r[c.acctNo] ?? "").replace(/[^0-9A-Z]/gi, "").slice(-4).toUpperCase() : "";
+    positions.push({ broker: "fidelity", accountName: String(r[c.acct] ?? "").trim() || "Fidelity", ...(tail.length === 4 ? { acctTail: tail } : {}), symbol, name: desc || symbol,
       kind: cash ? "cash" : fidelityKind(symbol, desc), currency: "USD", country: "US",
       quantity: round(qty, 4), price: round(price, 4), value: round(value, 2), cost: c.cost >= 0 ? round(num(r[c.cost]), 2) : null, asOf,
       ...(c.r1 >= 0 && num(r[c.r1]) != null ? { r1y: num(r[c.r1]) } : {}), ...(c.r3 >= 0 && num(r[c.r3]) != null ? { r3y: num(r[c.r3]) } : {}), ...(c.r5 >= 0 && num(r[c.r5]) != null ? { r5y: num(r[c.r5]) } : {}),
