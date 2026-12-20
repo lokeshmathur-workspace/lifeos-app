@@ -31,7 +31,7 @@ export function suggestedPolicy(cfg, today, H = null, fx = null) {
 // The newest price for a holding: the routine's (if newer than the upload), else the file's.
 function priced(p, prices) {
   const q = prices?.prices?.[p.isin] || prices?.prices?.[p.symbol];
-  if (q && q.price != null && q.date && q.date > (p.asOf || "") && p.kind !== "cash") return { ...p, price: q.price, value: Math.round(q.price * p.quantity * 100) / 100, priceDate: q.date };
+  if (q && q.price != null && q.date && q.date > (p.asOf || "") && p.kind !== "cash" && p.quantity && (!q.currency || q.currency === p.currency)) return { ...p, price: q.price, value: Math.round(q.price * p.quantity * 100) / 100, priceDate: q.date };
   return { ...p, priceDate: p.asOf };
 }
 
@@ -60,7 +60,9 @@ export function computeInvest(D, today) {
     const value = sum(list, cur === "INR" ? "value" : "usd"), withCost = list.filter((p) => p.cost != null);
     const cost = withCost.length ? sum(withCost, cur === "INR" ? "cost" : "costUsd") : null;
     const valueWithCost = sum(withCost, cur === "INR" ? "value" : "usd");
-    return { value, cost, gain: cost != null ? valueWithCost - cost : null, gainPct: cost ? (valueWithCost - cost) / cost * 100 : null, count: list.length };
+    // costAll: lines with no cost basis (cash, fractional units) count at today's value, so money
+    // moving into them reads as new money in the growth figures, not as a gain.
+    return { value, cost, costAll: (cost || 0) + (value - valueWithCost), gain: cost != null ? valueWithCost - cost : null, gainPct: cost ? (valueWithCost - cost) / cost * 100 : null, count: list.length };
   };
   const total = { usd: sum(pos, "usd"), inr: rate ? sum(pos, "usd") * rate : null };
   // Target-date funds, looked through to what's inside (typed from the fact sheet, or the routine's)
@@ -118,7 +120,7 @@ export function computeInvest(D, today) {
     return { ...h, year, lt, retireYear, yearGap: year && retireYear ? year - retireYear : null, stocksPct: lt ? (lt.us || 0) + (lt.intl || 0) : null }; });
 
   // accounts
-  const accounts = Object.values(pos.reduce((o, p) => { const a = (o[p.acct.key] ||= { ...p.acct, usd: 0, inr: 0, currency: p.currency }); a.usd += p.usd || 0; if (p.currency === "INR") a.inr += p.value; return o; }, {}))
+  const accounts = Object.values(pos.reduce((o, p) => { const a = (o[p.acct.key] ||= { ...p.acct, usd: 0, inr: 0, currency: p.currency, asOf: p.asOf }); a.usd += p.usd || 0; if (p.currency === "INR") a.inr += p.value; if ((p.asOf || "") < (a.asOf || "")) a.asOf = p.asOf; return o; }, {}))
     .map((a) => ({ ...a, share: a.usd / T * 100 })).sort((a, b) => b.usd - a.usd);
 
   // checks: the policy's rules, then housekeeping
@@ -132,12 +134,9 @@ export function computeInvest(D, today) {
     : { level: rate == null ? "info" : inPct < (R.indiaMin ?? 0) || inPct > (R.indiaMax ?? 100) ? "warn" : "ok", title: `India between ${R.indiaMin ?? 0}% and ${R.indiaMax ?? 100}%`, text: rate == null ? "Needs the ₹/$ rate." : `${inPct.toFixed(0)}%.` });
   const off = mix.filter((m) => m.status === "over" || m.status === "under");
   rules.push(off.length ? { level: "warn", title: "Every kind of investment inside its range", text: off.map((m) => `${m.label} ${m.pct.toFixed(0)}% (${m.target.min}–${m.target.max})`).join(" · ") } : { level: "ok", title: "Every kind of investment inside its range", text: "Nothing to rebalance." });
-  for (const [b, label] of [["fidelity", "Fidelity"], ["zerodha", "Zerodha"]]) {
-    const s = H.sources?.[b];
-    if (!s) continue;
-    const age = Math.round((Date.parse(today) - Date.parse(s.asOf)) / 86400000);
-    if (age > 35) house.push({ level: "warn", title: `${label} holdings are ${age} days old`, text: "Upload this month's file on Update holdings." });
-  }
+  // Each account by its own upload date (two Fidelity logins are uploaded separately).
+  const stale = accounts.filter((a) => a.asOf && (Date.parse(today) - Date.parse(a.asOf)) / 86400000 > 35);
+  if (stale.length) house.push({ level: "warn", title: `${stale.length === 1 ? "An account's" : `${stale.length} accounts'`} holdings are over a month old`, text: `${stale.map((a) => `${a.name} (${Math.round((Date.parse(today) - Date.parse(a.asOf)) / 86400000)} days)`).join(", ")}: upload this month's file on Update holdings.` });
   // Indian mutual funds and Indian ETFs are both pooled funds: usually PFICs for US taxpayers.
   // Individual Indian company shares are not.
   const pfic = pos.filter((p) => p.country === "IN" && (p.kind === "mf" || p.kind === "etf"));
@@ -159,9 +158,10 @@ export function computeInvest(D, today) {
 // What gets frozen each time (holdings saved, or new prices): totals and the benchmark levels.
 export function snapshotOf(C, D, today) {
   const b = D.invPrices?.benchmarks || {};
-  return { date: today, fx: C.rate, totalUsd: Math.round(C.combined.value), costUsd: C.combined.cost != null ? Math.round(C.combined.cost) : null,
-    us: { value: Math.round(C.us.value), cost: C.us.cost != null ? Math.round(C.us.cost) : null },
-    india: { value: Math.round(C.india.value), cost: C.india.cost != null ? Math.round(C.india.cost) : null },
+  // cost = money put in (lines with no cost basis at their value), the basis for growth
+  return { date: today, fx: C.rate, totalUsd: Math.round(C.combined.value), costUsd: Math.round(C.combined.costAll),
+    us: { value: Math.round(C.us.value), cost: Math.round(C.us.costAll) },
+    india: { value: Math.round(C.india.value), cost: Math.round(C.india.costAll) },
     ...(C.managed ? { managed: { value: Math.round(C.managed.value), cost: Math.round(C.managed.cost) } } : {}),
     bench: Object.fromEntries(Object.entries(b).filter(([, v]) => v?.level != null).map(([k, v]) => [k, v.level])) };
 }
@@ -171,11 +171,13 @@ export function snapshotOf(C, D, today) {
 // Benchmarks: US = the policy's US mix of index levels; India = Nifty 50 TRI in ₹; combined =
 // both, weighted by your US/India split at the start, India converted to dollars.
 export function growthFrom(snaps, policy, today) {
-  const s = [...snaps].sort((a, b) => (a.date < b.date ? -1 : 1));
-  if (s.length < 2) return { ready: false, since: s[0]?.date || null };
+  const all = [...snaps].sort((a, b) => (a.date < b.date ? -1 : 1));
+  // Only snapshots that carry benchmark levels can be compared (the first upload has none yet).
+  const s = all.filter((x) => x.bench && Object.keys(x.bench).length);
+  if (s.length < 2) return { ready: false, since: all[0]?.date || null };
   const end = s.at(-1), jan = `${today.slice(0, 4)}-01-01`;
   const before = s.filter((x) => x.date <= jan), start = before.length ? before.at(-1) : s[0];
-  if (start === end) return { ready: false, since: s[0].date };
+  if (start === end) return { ready: false, since: all[0].date };
   const dietz = (a, b) => {
     if (!a?.value || b?.value == null) return null;
     const flow = a.cost != null && b.cost != null ? b.cost - a.cost : 0;

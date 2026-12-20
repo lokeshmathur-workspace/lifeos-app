@@ -29,6 +29,18 @@ const OWNERS = [["lokesh", "Lokesh"], ["archana", "Archana"], ["both", "Joint"]]
 const SKIP = ["skip", "Leave out (not ours)"];
 const LT_KEYS = [["us", "US stocks"], ["intl", "Intl stocks"], ["bond", "Bonds"], ["cash", "Cash"], ["other", "Other"]];
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+// Accounts are keyed by broker, owner and name, so two logins with a "Traditional IRA" each stay apart.
+const nameKey = (b, name) => `${b}:${slug(name)}`;
+const acctKey = (b, owner, name) => `${b}:${owner}:${slug(name)}`;
+// Whose a new account is: the owner of a saved account with the same name, else the joint/youth
+// guess, else whoever is uploading.
+function defaultOwner(H, b, name, me) {
+  if ((H.skipAccounts || []).includes(nameKey(b, name))) return "skip";
+  const same = (H.accounts || []).filter((a) => a.broker === b && slug(a.name) === slug(name));
+  if (same.length === 1) return same[0].owner;
+  if (same.some((a) => a.owner === me)) return me;
+  return accountType(name) === "youth" ? "skip" : /JOINT/i.test(name) ? "both" : me || "lokesh";
+}
 
 export function investHTML(D, F, today) {
   const C = computeInvest(D, today);
@@ -128,20 +140,24 @@ function uploadHTML(D, F, today) {
   const pol = { ...policy, employer: F.invEmp ?? policy.employer };
   const preview = ready.length ? (() => {
     const all = ready.flatMap((b) => I[b].positions);
-    const groups = [...new Set(all.map((p) => `${p.broker}:${slug(p.accountName)}`))];
+    const groups = [...new Set(all.map((p) => nameKey(p.broker, p.accountName)))];
     return `<div class="fm-tile s4"><h3 class="fm-name sm">Check before saving</h3>
       <p class="sub">Nothing is saved yet. Set whose each account is (or leave it out), mark the one Fidelity manages for you, and fix any "Kind" that's wrong. Your choices are remembered for next month.</p>
       ${!policy.employer ? `<label class="inv-emp">Your employer's ticker, for ESPP and RSU shares <input type="text" data-iempup value="${esc(F.invEmp || "")}" placeholder="e.g. ACME" style="text-transform:uppercase"><span class="sub">Counts it as employer stock and keeps it out of any managed basket.</span></label>` : ""}
-      ${groups.map((g) => { const list = all.filter((p) => `${p.broker}:${slug(p.accountName)}` === g), name = list[0].accountName;
-        const own = F.invOwner?.[g] || ((H.skipAccounts || []).includes(g) ? "skip" : accts[g]?.owner) || (accountType(name) === "youth" ? "skip" : /JOINT/i.test(name) ? "both" : "lokesh");
-        const stocks = list.filter((p) => p.kind === "stock").length, mgd = F.invManaged?.[g] ?? accts[g]?.managed ?? (list[0].broker === "fidelity" && stocks >= 50);
+      ${groups.map((g) => { const list = all.filter((p) => nameKey(p.broker, p.accountName) === g), name = list[0].accountName;
+        const own = F.invOwner?.[g] || defaultOwner(H, list[0].broker, name, F.me);
+        const prev = accts[acctKey(list[0].broker, own, name)], others = (H.accounts || []).filter((a) => a.broker === list[0].broker && slug(a.name) === slug(name) && a.owner !== own);
+        const stocks = list.filter((p) => p.kind === "stock").length, mgd = F.invManaged?.[g] ?? prev?.managed ?? (list[0].broker === "fidelity" && stocks >= 50);
         return `<div class="inv-acct"><div class="inv-acct-h"><b>${esc(name)}</b><span class="sub">${esc(ACCOUNT_TYPES[accountType(name)] || "")} · ${list.length} holdings · ${list[0].currency === "INR" ? inr(list.reduce((t, p) => t + p.value, 0)) : usd(list.reduce((t, p) => t + p.value, 0))}</span>
           ${list[0].broker === "fidelity" && stocks >= 5 ? `<label class="inv-mgd"><input type="checkbox" data-imgd="${esc(g)}"${mgd ? " checked" : ""}> Managed by Fidelity (FidFolios)</label>` : ""}
           <label class="inv-own">Whose<select data-iown="${esc(g)}">${[...OWNERS, SKIP].map(([k, l]) => `<option value="${k}"${k === own ? " selected" : ""}>${l}</option>`).join("")}</select></label></div>
-          ${own === "skip" ? `<p class="sub">Left out: nothing from this account is saved or counted.</p>` : `<details class="inv-rows"${list.length > 25 ? "" : " open"}><summary>${list.length} holdings${mgd ? ` · ${list.filter((p) => p.kind === "stock" && classify(p, pol, ov) !== "employer").length} stocks in the managed basket` : ""}</summary>
+          ${prev && own !== "skip" ? (() => { const n = (H.positions || []).filter((p) => p.account === prev.key), v = n.reduce((t, p) => t + (p.value || 0), 0);
+            return `<p class="inv-note">This replaces ${esc((OWNERS.find(([k]) => k === own) || [, own])[1])}'s saved "${esc(name)}" (${prev.country === "IN" ? inr(v) : usd(v)}, ${fmtD(n.map((p) => p.asOf).sort()[0])}). If this file is someone else's account, change Whose.</p>`; })() : ""}
+          ${others.length && own !== "skip" ? `<p class="sub">Already saved: an account with this name for ${others.map((a) => esc((OWNERS.find(([k]) => k === a.owner) || [, a.owner])[1])).join(" and ")}. This one is kept separately as ${esc((OWNERS.find(([k]) => k === own) || [, own])[1])}'s.</p>` : ""}
+          ${own === "skip" ? `<p class="sub">Left out: nothing from this account is saved or counted.</p>` : `<details class="inv-rows"${list.length > 25 ? "" : " open"}><summary>${list.length} holdings${mgd ? ` · <span data-imcount>${list.filter((p) => p.kind === "stock" && classify(p, pol, ov) !== "employer").length}</span> stocks in the managed basket` : ""}</summary>
           <div class="fam-scroll"><table class="inv-table"><tr><th>Holding</th><th class="n">Qty</th><th class="n">Value</th><th class="n">Cost</th><th>Kind</th></tr>
           ${list.map((p) => { const k = p.isin || p.symbol, c = classify(p, pol, ov);
-            return `<tr><td><b>${esc(p.symbol)}</b>${p.name !== p.symbol ? `<br><span class="sub">${esc(p.name.slice(0, 50))}</span>` : ""}</td><td class="n">${p.quantity?.toLocaleString("en-US", { maximumFractionDigits: 3 }) ?? "–"}</td>
+            return `<tr${p.kind === "stock" ? " data-istock" : ""}><td><b>${esc(p.symbol)}</b>${p.name !== p.symbol ? `<br><span class="sub">${esc(p.name.slice(0, 50))}</span>` : ""}</td><td class="n">${p.quantity?.toLocaleString("en-US", { maximumFractionDigits: 3 }) ?? "–"}</td>
               <td class="n">${p.currency === "INR" ? inr(p.value) : usd(p.value)}</td><td class="n">${p.cost == null ? "–" : p.currency === "INR" ? inr(p.cost) : usd(p.cost)}</td>
               <td><select data-icls="${esc(k)}">${CLASSES.map(([v, l]) => `<option value="${v}"${v === c ? " selected" : ""}>${l}</option>`).join("")}</select></td></tr>`; }).join("")}</table></div></details>`}</div>`; }).join("")}
       <div class="inv-save"><span class="sub">Saved to the private Family repo: ticker or ISIN, name, quantity, price, value, cost and the account's name. Never saved: the file itself, account or client numbers, PAN, or individual trades.</span>
@@ -150,7 +166,8 @@ function uploadHTML(D, F, today) {
   // Target-date funds: today's mix, from the fund's fact sheet (once a quarter)
   const tds = new Map();
   for (const p of [...(H.positions || []), ...ready.flatMap((b) => I[b].positions)]) if (classify(p, pol, ov) === "mixed") tds.set(p.isin || p.symbol, p);
-  const ltSaved = { ...(D.invPrices?.lookThrough || {}), ...(H.lookThrough || {}) };
+  const ltSaved = {};
+  for (const src of [D.invPrices?.lookThrough || {}, H.lookThrough || {}]) for (const [k, v] of Object.entries(src)) if (!ltSaved[k] || (v.asOf || "") >= (ltSaved[k].asOf || "")) ltSaved[k] = v;
   const ltBox = tds.size ? `<div class="fm-tile s4 inv-lt"><h3 class="fm-name sm">Target-date funds: what's inside</h3>
     <p class="sub">A target-date fund is a ready-made mix of stocks and bonds. Type today's split from its fact sheet (NetBenefits → the fund → Composition), once a quarter, so the dashboard counts its stocks as stocks and its bonds as bonds.</p>
     ${[...tds].map(([k, p]) => { const v = (F.invLT ||= {})[k] || ltSaved[k] || {}, tot = LT_KEYS.reduce((t, [f]) => t + (+v[f] || 0), 0);
@@ -158,12 +175,16 @@ function uploadHTML(D, F, today) {
         <div class="inv-ltin">${LT_KEYS.map(([f, l]) => `<label>${l}<input type="number" min="0" max="100" step="0.1" data-ilt="${esc(k)}:${f}" value="${v[f] ?? ""}">%</label>`).join("")}<label>As of<input type="date" data-ilt="${esc(k)}:asOf" value="${v.asOf || ""}"></label>
         <span class="${Math.abs(tot - 100) < 0.6 ? "up" : "down"}">${tot ? `${tot.toFixed(1)}%` : ""}</span></div></div>`; }).join("")}
     ${D.inv ? `<div class="inv-save"><span class="sub">Should add up to 100%.</span><button class="fm-btn" data-iact="savelt">Save the mix</button></div>` : `<p class="sub">Saved with the holdings.</p>`}</div>` : "";
+  const saved = (H.accounts || []).length ? `<div class="fm-tile s4"><h3 class="fm-name sm">Saved accounts</h3><p class="sub">Each upload refreshes the accounts in its file. Remove one you no longer have.</p>
+    <table class="inv-table">${H.accounts.map((a) => { const n = (H.positions || []).filter((p) => p.account === a.key), v = n.reduce((t, p) => t + (p.value || 0), 0), d = n.map((p) => p.asOf).sort()[0];
+      return `<tr><td><b>${esc(a.name)}</b><br><span class="sub">${esc((OWNERS.find(([k]) => k === a.owner) || [, a.owner])[1])} · ${esc(ACCOUNT_TYPES[a.type] || a.type)}${a.managed ? " · managed by Fidelity" : ""}</span></td><td class="n">${a.country === "IN" ? inr(v) : usd(v, true)}</td><td>${fmtD(d)}</td>
+        <td class="n">${F.invRm === a.key ? `<button class="fm-btn sm" data-iact="rmacct" data-k="${esc(a.key)}">Remove it</button> <button class="fm-link" data-iact="rmcancel">Keep</button>` : `<button class="fm-link" data-iact="rmask" data-k="${esc(a.key)}">Remove</button>`}</td></tr>`; }).join("")}</table></div>` : "";
   const fxBox = `<div class="fm-tile s4 inv-fx"><div><b>₹ per $</b> <span class="sub">${fx ? `${fx.usdInr.toFixed(2)} · ${esc(fx.source || "")} · ${fmtD(fx.date)}` : "not set"}${F.fxAuto ? ` · today's rate ${F.fxAuto.rate.toFixed(2)} (${esc(F.fxAuto.source)})` : ""}</span></div>
     <div class="inv-fxrow"><input type="number" step="0.01" min="40" max="200" data-ifx value="${F.invFx ?? (F.fxAuto?.rate ?? fx?.usdInr ?? "")}" placeholder="e.g. 85.10"><span class="sub">Saved with the holdings. The Sunday routine keeps it current.</span></div></div>`;
   return `<div class="fm-bento">
     ${box("fidelity", "Fidelity (US)", "Fidelity.com → Accounts &amp; Trade → Portfolio → <b>Positions</b> → Download (CSV). One file covers every account on your login, including linked 401(k)s.", ".csv,text/csv")}
     ${box("zerodha", "Zerodha (India)", "console.zerodha.com → Portfolio → <b>Holdings</b> → Download (XLSX or CSV). Stocks, ETFs and Coin mutual funds come in one file.", ".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv")}
-    ${fxBox}${preview}${ltBox}
+    ${fxBox}${preview}${ltBox}${saved}
     <p class="fm-intro">Once a month is enough: holdings rarely change. The Sunday routine refreshes prices and the ₹/$ rate in between. <button class="fm-link" data-iact="prices">Refresh prices now</button>${F.invRun ? ` · <span class="sub">Fetching prices… usually 2–4 minutes. <button class="fm-link" data-act="reload">Check now</button></span>` : ""}</p></div>`;
 }
 
@@ -176,7 +197,7 @@ function policyHTML(D, F, today) {
     <p class="sub">One page you agree on once a year: a target share for each kind of investment, the range it may drift in before you rebalance, and a few rules. The dashboard measures you against it. ${P.status === "approved" ? `Approved ${fmtD(P.approvedAt)}.` : "This one is <b>suggested</b> from your age and retirement date; change anything, then approve it."}</p>
     <div class="fam-scroll"><table class="inv-table"><tr><th>Kind</th><th class="n">Target %</th><th class="n">Lowest %</th><th class="n">Highest %</th></tr>
     ${P.targets.map((t, i) => `<tr><td>${esc(CLASS_LABEL[t.class])}</td>${["target", "min", "max"].map((k) => `<td class="n"><input type="number" min="0" max="100" step="1" data-ipol="${i}:${k}" value="${t[k]}"></td>`).join("")}</tr>`).join("")}
-    <tr><td><b>Targets add up to</b></td><td class="n"><b class="${tsum === 100 ? "up" : "down"}">${tsum}%</b></td><td colspan="2" class="sub">${tsum === 100 ? "" : "Should be 100%."}</td></tr></table></div>
+    <tr><td><b>Targets add up to</b></td><td class="n"><b data-itsum class="${tsum === 100 ? "up" : "down"}">${tsum}%</b></td><td colspan="2" class="sub">Should be 100%.</td></tr></table></div>
     <div class="inv-rules">
       <label>No single stock above <input type="number" min="1" max="100" data-irule="maxSingleStock" value="${P.rules?.maxSingleStock ?? 10}"> %</label>
       <label>India between <input type="number" min="0" max="100" data-irule="indiaMin" value="${P.rules?.indiaMin ?? 8}"> and <input type="number" min="0" max="100" data-irule="indiaMax" value="${P.rules?.indiaMax ?? 20}"> %</label>
@@ -200,6 +221,8 @@ export function wireInvest(root, D, ctx) {
   const { F, store, draw, flash, today, me } = ctx;
   const box = root.querySelector(".inv");
   if (!box) return;
+  // The "N stocks in the managed basket" count follows the Kind selects (employer shares stay out).
+  const recount = () => { for (const acct of box.querySelectorAll(".inv-acct")) { const c = acct.querySelector("[data-imcount]"); if (c) c.textContent = [...acct.querySelectorAll("tr[data-istock] [data-icls]")].filter((s) => s.value !== "employer").length; } };
   // A new snapshot whenever the routine has priced things since the last one (quietly).
   const C = computeInvest(D, today), snaps = D.invSnapshots?.snapshots || [], last = snaps.map((s) => s.date).sort().at(-1);
   if (C && !F.invSnapTried && (!last || (D.invPrices?.asOf && D.invPrices.asOf > last && last < today))) {
@@ -216,7 +239,17 @@ export function wireInvest(root, D, ctx) {
     if (t.dataset.iown) { (F.invOwner ||= {})[t.dataset.iown] = t.value; return draw(); }
     if (t.dataset.imgd) { (F.invManaged ||= {})[t.dataset.imgd] = t.checked; return draw(); }
     // Text boxes fire "change" as they lose focus: redraw after that, not during it.
-    if (t.dataset.iempup !== undefined) { F.invEmp = t.value.trim().toUpperCase(); return setTimeout(draw, 0); }
+    if (t.dataset.iempup !== undefined) {
+      // In place, not a redraw (a redraw while the box loses focus can swallow the next click).
+      const prevEmp = F.invEmp; F.invEmp = t.value.trim().toUpperCase();
+      for (const sel of box.querySelectorAll("[data-icls]")) {
+        if (F.invCls?.[sel.dataset.icls]) continue;
+        const sym = sel.closest("tr")?.querySelector("td b")?.textContent?.toUpperCase();
+        if (sym && sym === F.invEmp) sel.value = "employer"; else if (sym && prevEmp && sym === prevEmp && sel.value === "employer") sel.value = "us";
+      }
+      recount();
+      return;
+    }
     if (t.dataset.ilt) {
       const i = t.dataset.ilt.lastIndexOf(":"), k = t.dataset.ilt.slice(0, i), f = t.dataset.ilt.slice(i + 1);
       const v = ((F.invLT ||= {})[k] ||= { ...(((D.inv?.lookThrough || {})[k]) || ((D.invPrices?.lookThrough || {})[k]) || {}) });
@@ -225,9 +258,15 @@ export function wireInvest(root, D, ctx) {
       if (out) { out.textContent = tot ? `${tot.toFixed(1)}%` : ""; out.className = Math.abs(tot - 100) < 0.6 ? "up" : "down"; }
       return;
     }
-    if (t.dataset.icls) { (F.invCls ||= {})[t.dataset.icls] = t.value; return; }
+    if (t.dataset.icls) { (F.invCls ||= {})[t.dataset.icls] = t.value; for (const o of box.querySelectorAll(`[data-icls="${CSS.escape(t.dataset.icls)}"]`)) o.value = t.value; recount(); return; }
     if (t.dataset.ifx !== undefined) { F.invFx = +t.value || null; return; }
-    if (t.dataset.ipol) { const [i, k] = t.dataset.ipol.split(":"); F.invPol.targets[+i][k] = +t.value; return setTimeout(draw, 0); }
+    if (t.dataset.ipol) {
+      const [i, k] = t.dataset.ipol.split(":"); F.invPol.targets[+i][k] = +t.value;
+      const tsum = F.invPol.targets.reduce((a, x) => a + (+x.target || 0), 0), out = box.querySelector("[data-itsum]"), btn = box.querySelector("[data-iact=approve]");
+      if (out) { out.textContent = `${tsum}%`; out.className = tsum === 100 ? "up" : "down"; }
+      if (btn) btn.disabled = tsum !== 100;
+      return;
+    }
     if (t.dataset.irule) { F.invPol.rules = { ...(F.invPol.rules || {}), [t.dataset.irule]: +t.value }; return; }
     if (t.dataset.iemp !== undefined) { F.invPol.employer = t.value.trim().toUpperCase(); return; }
     if (t.dataset.itax !== undefined) { F.invPol.usTaxpayer = t.checked; return; }
@@ -256,10 +295,20 @@ export function wireInvest(root, D, ctx) {
     }
     if (act === "approve") {
       const P = F.invPol, now = new Date().toISOString();
+      if (P.targets.reduce((a, x) => a + (+x.target || 0), 0) !== 100) return flash("The targets need to add up to 100%.", true);
+      const bad = P.targets.find((x) => !(x.min <= x.target && x.target <= x.max));
+      if (bad) return flash(`${CLASS_LABEL[bad.class]}: the target has to sit between its lowest and highest.`, true);
       F.invPol = null; F.invStep = "doing";
       await store.update("investments/policy.json", null, () => ({ ...P, status: "approved", approvedAt: now.slice(0, 10), approvedBy: me, updatedAt: now }), "family: investment policy");
       flash("Policy saved. The dashboard now measures against it.");
       return draw();
+    }
+    if (act === "rmask") { F.invRm = t.dataset.k; return draw(); }
+    if (act === "rmcancel") { F.invRm = null; return draw(); }
+    if (act === "rmacct") {
+      const k = t.dataset.k; F.invRm = null;
+      await store.update("investments/holdings.json", null, (h) => ({ ...h, accounts: (h.accounts || []).filter((a) => a.key !== k), positions: (h.positions || []).filter((p) => p.account !== k), updatedAt: new Date().toISOString() }), "family: investments account removed");
+      flash("Removed."); return draw();
     }
     if (act === "savelt") {
       const lt = cleanLT(F.invLT || {});
@@ -272,27 +321,36 @@ export function wireInvest(root, D, ctx) {
       const I = F.invImport || {}, fxIn = box.querySelector("[data-ifx]")?.value;
       const rate = +fxIn || null, fxNow = fxOf(D);
       if (!rate && !fxNow && (I.zerodha?.positions?.length || D.inv?.positions?.some((p) => p.currency === "INR"))) return flash("Add the ₹ per $ rate first, so India counts in the totals.", true);
+      const lt = cleanLT(F.invLT || {}), half = Object.keys(F.invLT || {}).filter((k) => !lt[k] && Object.values(F.invLT[k]).some((v) => v !== undefined && v !== ""));
+      if (half.length) return flash("A target-date fund's split doesn't add up to 100%. Fix it or clear it, then save.", true);
       F.invSaving = true; draw();
-      const now = new Date().toISOString(), owner = F.invOwner || {}, mgd = F.invManaged || {}, ov = F.invCls || {}, lt = cleanLT(F.invLT || {});
+      const now = new Date().toISOString(), owner = F.invOwner || {}, mgd = F.invManaged || {}, ov = F.invCls || {};
       try {
         await store.update("investments/holdings.json", null, (h0) => {
           const h = { positions: [], accounts: [], sources: {}, classOverrides: {}, skipAccounts: [], ...(h0 || {}) };
           for (const b of ["fidelity", "zerodha"]) {
             const r = I[b]; if (!r?.positions?.length) continue;
             // An upload replaces only the accounts in that file, so a second login (e.g. Archana's) adds to it.
-            const keys = new Set(r.positions.map((p) => `${b}:${slug(p.accountName)}`));
-            h.positions = h.positions.filter((p) => !keys.has(p.account));
-            for (const key of keys) {
-              const list = r.positions.filter((p) => `${b}:${slug(p.accountName)}` === key), name = list[0].accountName, prev = h.accounts.find((a) => a.key === key);
-              const own = owner[key] || ((h.skipAccounts || []).includes(key) ? "skip" : prev?.owner) || (accountType(name) === "youth" ? "skip" : /JOINT/i.test(name) ? "both" : "lokesh");
+            let saved = 0;
+            for (const nk of new Set(r.positions.map((p) => nameKey(b, p.accountName)))) {
+              const list = r.positions.filter((p) => nameKey(b, p.accountName) === nk), name = list[0].accountName;
+              const own = owner[nk] || defaultOwner(h, b, name, me);
+              if (own === "skip") {
+                h.skipAccounts = [...new Set([...(h.skipAccounts || []), nk])];
+                // anything saved earlier under this name goes too
+                const gone = new Set(h.accounts.filter((a) => a.broker === b && slug(a.name) === slug(name)).map((a) => a.key));
+                h.positions = h.positions.filter((p) => !gone.has(p.account)); h.accounts = h.accounts.filter((a) => !gone.has(a.key));
+                continue;
+              }
+              h.skipAccounts = (h.skipAccounts || []).filter((k) => k !== nk);
+              const key = acctKey(b, own, name), prev = h.accounts.find((a) => a.key === key);
+              h.positions = h.positions.filter((p) => p.account !== key); // this upload replaces this account only
               h.accounts = h.accounts.filter((a) => a.key !== key);
-              if (own === "skip") { h.skipAccounts = [...new Set([...(h.skipAccounts || []), key])]; continue; }
-              h.skipAccounts = (h.skipAccounts || []).filter((k) => k !== key);
-              const stocks = list.filter((p) => p.kind === "stock").length, managed = mgd[key] ?? prev?.managed ?? (b === "fidelity" && stocks >= 50);
+              const stocks = list.filter((p) => p.kind === "stock").length, managed = mgd[nk] ?? prev?.managed ?? (b === "fidelity" && stocks >= 50);
               h.accounts.push({ key, broker: b, name, type: prev?.type || accountType(name), owner: own, country: list[0].country, ...(managed ? { managed: true } : {}) });
-              for (const p of list) { const { accountName, ...rest } = p; h.positions.push(Object.fromEntries(Object.entries({ ...rest, account: key }).filter(([, v]) => v !== undefined))); }
+              for (const p of list) { const { accountName, ...rest } = p; h.positions.push(Object.fromEntries(Object.entries({ ...rest, account: key }).filter(([, v]) => v !== undefined))); saved++; }
             }
-            h.sources = { ...h.sources, [b]: { asOf: r.asOf, uploadedAt: now, by: me, count: r.positions.length } };
+            h.sources = { ...h.sources, [b]: { asOf: r.asOf, uploadedAt: now, by: me, count: saved } };
           }
           h.accounts = h.accounts.filter((a) => h.positions.some((p) => p.account === a.key));
           h.classOverrides = { ...h.classOverrides, ...ov };

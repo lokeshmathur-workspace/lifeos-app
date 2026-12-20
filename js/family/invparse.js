@@ -186,7 +186,8 @@ export async function parseZerodha(file, today = isoDay(new Date())) {
       if (!qty || value == null) continue;
       const itype = String(r[c.itype] ?? ""), sector = String(r[c.sector] ?? "");
       const mf = mfSheet || /fund|mutual/i.test(itype) || /^INF/i.test(String(r[c.isin] ?? "")) && /fund|plan|growth|direct/i.test(sym);
-      if (positions.some((x) => x.isin && x.isin === String(r[c.isin] ?? "").trim() && x.kind === (mf ? "mf" : x.kind))) continue; // the same line twice
+      const isin = String(r[c.isin] ?? "").trim();
+      if (isin && positions.some((x) => x.isin === isin)) continue; // the same holding on two sheets
       positions.push({ broker: "zerodha", accountName: mf ? "Zerodha Coin · mutual funds" : "Zerodha · demat", symbol: sym, isin: String(r[c.isin] ?? "").trim() || undefined,
         name: sym, kind: mf ? "mf" : /BEES$|ETF|IETF$|^N100$|^MON100$/i.test(sym) || /etf/i.test(sector) ? "etf" : "stock", sector: sector || undefined,
         currency: "INR", country: "IN", quantity: round(qty, 4), price: round(price ?? value / qty, 4), value: round(value, 2), cost: avg ? round(avg * qty, 2) : null, asOf });
@@ -216,7 +217,8 @@ export function classify(p, policy, overrides = {}) {
   if (/LIQUID|OVERNIGHT|MONEY MARKET|LIQUIDBEES|CASH RESERVE|FDIC|SWEEP/.test(t)) return "cash";
   if (/GOLD|SILVER|\bSGB/.test(t)) return "other";
   if (/TARGET|FREEDOM 20|RETIREMENT 20|LIFECYCLE|LIFEPATH|LPATH|TRGT|BALANCED|HYBRID|ALLOCATION|MULTI ASSET|\b20[2-7][05]\b/.test(t)) return "mixed";
-  if (/STABLE VALUE|BOND|\bBD\b|\bAGG\b|TREASUR|TREAS\b|FIXED INC|INCOME FUND|GILT|DEBT|CORPORATE BOND|BANKING (&|AND) PSU|SHORT TERM|SHORT DURATION|DURATION|\bBND\b|\bTIPS\b|CREDIT RISK|PIMCO TOTAL RETURN|TOTAL RETURN BOND/.test(t)) return "bond";
+  const incomeFund = /INCOME FUND/.test(t) && !/EQUITY|DIVIDEND|STOCK/.test(t); // "Equity Income Fund" is stocks
+  if (incomeFund || /STABLE VALUE|BOND|\bBD\b|\bAGG\b|TREASUR|TREAS\b|FIXED INC|GILT|DEBT|CORPORATE BOND|BANKING (&|AND) PSU|SHORT TERM|SHORT DURATION|DURATION|\bBND\b|\bTIPS\b|CREDIT RISK|PIMCO TOTAL RETURN|TOTAL RETURN BOND/.test(t)) return "bond";
   if (p.country === "IN") {
     if (/\bUS\b|NASDAQ|S&P 500|FEEDER|OVERSEAS|INTERNATIONAL|GLOBAL|MON100|^N100|MAFANG|HNGSNG|FOF/.test(t)) return "intl";
     return "india";
