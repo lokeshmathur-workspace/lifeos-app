@@ -2,7 +2,7 @@
 //   How we're doing · Update holdings (monthly uploads from Fidelity and Zerodha) · Our policy.
 // Data: investments/*.json in the private Family repo (shapes: the Family repo's CLAUDE.md).
 import { parseFidelity, parseZerodha, classify, CLASSES, CLASS_LABEL, accountType, ACCOUNT_TYPES } from "./invparse.js";
-import { computeInvest, suggestedPolicy, snapshotOf, fxOf } from "./invcompute.js";
+import { computeInvest, currentPolicy, suggestedPolicy, snapshotOf, fxOf } from "./invcompute.js";
 import { fireRoutine, RoutineError } from "../learning/routine.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -141,7 +141,7 @@ function doingHTML(D, C, F) {
 /* ── Update holdings ── */
 function uploadHTML(D, F, today) {
   const I = (F.invImport ||= {}), H = D.inv || {}, fx = fxOf(D);
-  const policy = D.invPolicy || suggestedPolicy(D.config, today, D.inv, fxOf(D)?.usdInr);
+  const policy = currentPolicy(D, today);
   const box = (b, label, how, accept) => {
     const r = I[b], src = H.sources?.[b];
     return `<div class="fm-tile s2 inv-up"><h3 class="fm-name sm">${label}</h3><p class="sub">${how}</p>
@@ -198,7 +198,7 @@ function uploadHTML(D, F, today) {
         <div class="inv-ltin">${LT_KEYS.map(([f, l]) => `<label>${l}<input type="number" min="0" max="100" step="0.1" data-ilt="${esc(k)}:${f}" value="${v[f] ?? ""}">%</label>`).join("")}<label>As of<input type="date" data-ilt="${esc(k)}:asOf" value="${v.asOf || ""}"></label>
         <span class="${Math.abs(tot - 100) < 0.6 ? "up" : "down"}">${tot ? `${tot.toFixed(1)}%` : ""}</span></div></div>`; }).join("")}
     ${D.inv ? `<div class="inv-save"><span class="sub">Should add up to 100%.</span><button class="fm-btn" data-iact="savelt">Save the mix</button></div>` : `<p class="sub">Saved with the holdings.</p>`}</div>` : "";
-  const saved = (H.accounts || []).length ? `<div class="fm-tile s4"><h3 class="fm-name sm">Saved accounts</h3><p class="sub">Each upload refreshes the accounts in its file. Remove one you no longer have.</p>
+  const saved = (H.accounts || []).length ? `<div class="fm-tile s4"><h3 class="fm-name sm">Saved accounts</h3><p class="sub">Each upload refreshes the accounts in its file. Remove one you no longer have, or one counted twice (an account that shows in both logins under two numbers).</p>
     <table class="inv-table">${H.accounts.map((a) => { const n = (H.positions || []).filter((p) => p.account === a.key), v = n.reduce((t, p) => t + (p.value || 0), 0), d = n.map((p) => p.asOf).sort()[0];
       return `<tr><td><b>${esc(withTail(a.name, a.last4))}</b><br><span class="sub">${esc((OWNERS.find(([k]) => k === a.owner) || [, a.owner])[1])} · ${esc(ACCOUNT_TYPES[a.type] || a.type)}${a.managed ? " · managed by Fidelity" : ""}</span></td><td class="n">${a.country === "IN" ? inr(v) : usd(v, true)}</td><td>${fmtD(d)}</td>
         <td class="n">${F.invRm === a.key ? `<button class="fm-btn sm" data-iact="rmacct" data-k="${esc(a.key)}">Remove it</button> <button class="fm-link" data-iact="rmcancel">Keep</button>` : `<button class="fm-link" data-iact="rmask" data-k="${esc(a.key)}">Remove</button>`}</td></tr>`; }).join("")}</table></div>` : "";
@@ -213,7 +213,7 @@ function uploadHTML(D, F, today) {
 
 /* ── Our policy ── */
 function policyHTML(D, F, today) {
-  const P = (F.invPol ||= structuredClone(D.invPolicy || suggestedPolicy(D.config, today, D.inv, fxOf(D)?.usdInr)));
+  const P = (F.invPol ||= structuredClone(currentPolicy(D, today)));
   const tsum = P.targets.reduce((t, x) => t + (+x.target || 0), 0);
   return `<div class="fm-bento"><div class="fm-tile s4 inv-pol">
     <h3 class="fm-name sm">Our investment policy</h3>
@@ -248,9 +248,13 @@ export function wireInvest(root, D, ctx) {
   const recount = () => { for (const acct of box.querySelectorAll(".inv-acct")) { const c = acct.querySelector("[data-imcount]"); if (c) c.textContent = [...acct.querySelectorAll("tr[data-istock] [data-icls]")].filter((s) => s.value !== "employer").length; } };
   // A new snapshot whenever the routine has priced things since the last one (quietly).
   const C = computeInvest(D, today), snaps = D.invSnapshots?.snapshots || [], last = snaps.map((s) => s.date).sort().at(-1);
-  if (C && !F.invSnapTried && (!last || (D.invPrices?.asOf && D.invPrices.asOf > last && last < today))) {
+  // Also when the first benchmark levels arrive: the latest snapshot without them is redone, so
+  // growth can be measured from now instead of from the next weekly price update.
+  const lastSnap = snaps.find((s) => s.date === last), hasBench = (x) => Object.values(x?.bench || x || {}).some((v) => v != null);
+  const firstBench = lastSnap && !hasBench(lastSnap) && Object.values(D.invPrices?.benchmarks || {}).some((v) => v?.level != null) && (D.invPrices.asOf || "") >= last;
+  if (C && !F.invSnapTried && (!last || firstBench || (D.invPrices?.asOf && D.invPrices.asOf > last && last < today))) {
     F.invSnapTried = true;
-    store.update("investments/snapshots.json", { snapshots: [] }, (s) => ({ snapshots: [...(s.snapshots || []).filter((x) => x.date !== today), snapshotOf(C, D, today)] }), "family: investments snapshot").then(draw).catch(() => {});
+    store.update("investments/snapshots.json", { snapshots: [] }, (s) => ({ snapshots: [...(s.snapshots || []).filter((x) => x.date !== today && !(firstBench && x.date === last)), snapshotOf(C, D, today)] }), "family: investments snapshot").then(draw).catch(() => {});
   }
   if ((F.invStep === "upload" || !C) && !F.fxAuto && !F.fxTried) {
     F.fxTried = true;
@@ -330,8 +334,12 @@ export function wireInvest(root, D, ctx) {
     if (act === "rmcancel") { F.invRm = null; return draw(); }
     if (act === "rmacct") {
       const k = t.dataset.k; F.invRm = null;
-      await store.update("investments/holdings.json", null, (h) => ({ ...h, accounts: (h.accounts || []).filter((a) => a.key !== k), positions: (h.positions || []).filter((p) => p.account !== k), updatedAt: new Date().toISOString() }), "family: investments account removed");
-      flash("Removed."); return draw();
+      // An account told apart by its last 4 is also left out of later uploads (e.g. an IRA that
+      // shows in both logins under two numbers): it's back to "Leave out" in the preview, changeable.
+      const gone = (D.inv?.accounts || []).find((a) => a.key === k);
+      await store.update("investments/holdings.json", null, (h) => ({ ...h, accounts: (h.accounts || []).filter((a) => a.key !== k), positions: (h.positions || []).filter((p) => p.account !== k),
+        ...(gone?.last4 ? { skipAccounts: [...new Set([...(h.skipAccounts || []), k])] } : {}), updatedAt: new Date().toISOString() }), "family: investments account removed");
+      flash(gone?.last4 ? "Removed, and left out of later uploads." : "Removed."); return draw();
     }
     if (act === "savelt") {
       const lt = cleanLT(F.invLT || {});

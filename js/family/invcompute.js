@@ -41,11 +41,20 @@ export function fxOf(D) {
   return best || null;
 }
 
+// The policy the dashboard measures against: the approved one, else a fresh suggestion from
+// today's holdings (a saved suggestion would freeze, e.g. an India target from the first upload),
+// keeping the employer ticker and tax setting already chosen.
+export function currentPolicy(D, today, rate = fxOf(D)?.usdInr) {
+  const P = D.invPolicy;
+  if (P?.status === "approved" && P.targets) return P;
+  return { ...suggestedPolicy(D.config, today, D.inv, rate), ...(P?.employer ? { employer: P.employer } : {}), ...(P?.usTaxpayer === false ? { usTaxpayer: false } : {}) };
+}
+
 export function computeInvest(D, today) {
   const H = D.inv, cfg = D.config;
   if (!H?.positions?.length) return null;
   const fx = fxOf(D), rate = fx?.usdInr || null;
-  const policy = D.invPolicy?.targets ? D.invPolicy : { ...suggestedPolicy(cfg, today, H, rate), ...(D.invPolicy?.employer ? { employer: D.invPolicy.employer } : {}) };
+  const policy = currentPolicy(D, today, rate);
   const nameCount = (H.accounts || []).reduce((o, a) => ((o[`${a.broker}:${a.name}`] = (o[`${a.broker}:${a.name}`] || 0) + 1), o), {});
   const accts = Object.fromEntries((H.accounts || []).map((a) => [a.key, a.last4 && nameCount[`${a.broker}:${a.name}`] > 1 ? { ...a, name: `${a.name} ··${a.last4}` } : a]));
   const pos = H.positions.map((p0) => {
