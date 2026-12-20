@@ -7,7 +7,7 @@ import { CLASSES, CLASS_LABEL, ACCOUNT_TYPES } from "./invparse.js";
 export const SCOPES = [["all", "Everything"], ["us", "US only"], ["in", "India only"]];
 export const SCOPE_LABEL = Object.fromEntries(SCOPES);
 const LT = ["us", "intl", "bond", "cash", "other"];
-const RETIREMENT = new Set(["401k", "roth", "ira", "hsa"]);
+export const RETIREMENT = new Set(["401k", "roth", "ira", "hsa"]);
 const inScope = (scope) => (p) => (scope === "us" ? p.country !== "IN" : scope === "in" ? p.country === "IN" : true);
 // The same key computeInvest gives a merged holding (the managed basket is one holding).
 export const holdingKey = (C, p) => (C.inBasket(p) ? `managed:${p.acct.key}` : p.isin || `${p.currency}:${p.symbol}`);
@@ -26,9 +26,9 @@ export const STRESS = [
 
 // Every position as pieces by kind of investment (target-date funds looked through), in the
 // scope's currency: dollars, or rupees for India only.
-function bucketsOf(C, scope) {
+export function bucketsOf(C, scope, only) {
   const base = scope === "in" ? "INR" : "USD", out = [];
-  for (const p of C.pos.filter(inScope(scope))) {
+  for (const p of C.pos.filter(inScope(scope)).filter((p) => !only || only(p))) {
     const amt = base === "INR" ? p.value : p.usd;
     if (!amt) continue;
     const lt = p.cls === "mixed" ? C.ltOf(p) : null, inr = p.currency === "INR", key = holdingKey(C, p);

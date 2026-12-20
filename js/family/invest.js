@@ -5,6 +5,7 @@
 import { parseFidelity, parseZerodha, classify, CLASSES, CLASS_LABEL, accountType, ACCOUNT_TYPES } from "./invparse.js";
 import { computeInvest, currentPolicy, suggestedPolicy, withSnapshot, fxOf } from "./invcompute.js";
 import { fireRoutine, RoutineError } from "../learning/routine.js";
+import { projectionHTML } from "./invproject.js";
 import { riskHTML, researchHTML, riskDue, researchClick, researchChange, researchInput } from "./invresearch.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -64,7 +65,7 @@ export function investHTML(D, F, today) {
   const due = C && riskDue(D, today);
   const nav = `<div class="inv-steps" role="group" aria-label="Investments">${STEPS.map(([k, l]) => `<button data-iact="step" data-k="${k}" aria-pressed="${k === step}">${l}${k === "risk" && due ? ` <span class="inv-due">due</span>` : ""}</button>`).join("")}</div>`;
   const body = step === "upload" ? uploadHTML(D, F, today) : step === "policy" ? policyHTML(D, F, today)
-    : !C ? doingHTML(D, C, F) : step === "risk" ? (F.invMemo ? researchHTML(D, C, F, today) : riskHTML(D, C, F, today)) : step === "research" ? researchHTML(D, C, F, today) : doingHTML(D, C, F);
+    : !C ? doingHTML(D, C, F, today) : step === "risk" ? (F.invMemo ? researchHTML(D, C, F, today) : riskHTML(D, C, F, today)) : step === "research" ? researchHTML(D, C, F, today) : doingHTML(D, C, F, today);
   return `<div class="inv">${nav}${sourcesLine(D, C)}${body}</div>`;
 }
 
@@ -75,7 +76,7 @@ function sourcesLine(D, C) {
 }
 
 /* ── How we're doing ── */
-function doingHTML(D, C, F) {
+function doingHTML(D, C, F, today) {
   if (!C) return `<div class="fm-tile s4 inv-empty"><h3 class="fm-name">Nothing uploaded yet</h3><p>Download your holdings from Fidelity and Zerodha once a month and drop the files in. About two minutes.</p><button class="fm-btn pri" data-iact="step" data-k="upload">Update holdings</button></div>`;
   const G = C.growth, P = C.policy;
   const vs = (you, bench, label) => `<div class="inv-vs"><div><b class="${cls(you)}">${pct(you)}</b><span>you</span></div><div><b>${pct(bench)}</b><span>${label}</span></div><div><b class="${cls(pts(you, bench))}">${pts(you, bench) == null ? "–" : `${pts(you, bench) >= 0 ? "+" : "−"}${Math.abs(pts(you, bench)).toFixed(1)} pts`}</b><span>${pts(you, bench) == null ? "" : pts(you, bench) >= 0 ? "ahead" : "behind"}</span></div></div>`;
@@ -143,9 +144,9 @@ function doingHTML(D, C, F) {
       <td class="n">${h.currency === "INR" ? `${inrFull(h.value)}<br><span class="sub">${usd(h.usd, true)}</span>` : usd(h.usd, true)}</td><td class="n">${h.share.toFixed(1)}%</td><td class="n ${cls(h.r1y)}">${pct(h.r1y)}</td><td class="n ${cls(h.gainPct)}">${pct(h.gainPct)}</td>
       <td>${(h.kind === "stock" || h.cls === "employer") && h.share > maxS ? `<span class="inv-chip warn">over ${maxS}%</span>` : ""}${h.country === "IN" && (h.kind === "mf" || h.kind === "etf") && P.usTaxpayer !== false ? `<span class="inv-chip warn">PFIC?</span>` : ""}</td></tr>`; }).join("")}</table></div>
     ${C.holdings.length > 12 ? `<button class="fm-link" data-iact="allhold">${F.invAllHold ? "Show the top 12" : `Show all ${C.holdings.length}`}</button>` : ""}
-    <p class="sub">1-yr is each holding's own return over the last year, from Fidelity's file (Zerodha's file doesn't include it). Coming next: the 3- and 5-year projection, and each holding against its own benchmark.</p></div>`;
+    <p class="sub">1-yr is each holding's own return over the last year, from Fidelity's file (Zerodha's file doesn't include it). Coming next: each holding against its own benchmark.</p></div>`;
 
-  return `<div class="fm-bento">${top}${mix}${checks}${managedTile}${tdTile}${where}${hold}</div>`;
+  return `<div class="fm-bento">${top}${mix}${checks}${projectionHTML(D, C, today)}${managedTile}${tdTile}${where}${hold}</div>`;
 }
 
 /* ── Update holdings ── */
