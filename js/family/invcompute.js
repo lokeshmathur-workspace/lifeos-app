@@ -170,40 +170,71 @@ export function computeInvest(D, today) {
 
   const tdNoMix = targetDate.filter((t) => !t.lt);
   if (tdNoMix.length) house.push({ level: "warn", title: "Target-date fund without its mix", text: `${tdNoMix.map((t) => t.name).join(", ")}: add today's stock/bond split from the fund's fact sheet (Update holdings), so the mix above counts it properly.` });
-  return { policy, fx, rate, pos, total, combined, us: side(us, "USD"), india: { ...side(ind, "INR"), usd: side(ind, "USD").value }, mix, holdings, accounts, rules, house, growth, inPct, managed, targetDate, lookedThrough };
+  return { policy, fx, rate, pos, inBasket, total, combined, us: side(us, "USD"), india: { ...side(ind, "INR"), usd: side(ind, "USD").value }, mix, holdings, accounts, rules, house, growth, inPct, managed, targetDate, lookedThrough };
 }
 
-// What gets frozen each time (holdings saved, or new prices): totals and the benchmark levels.
-export function snapshotOf(C, D, today) {
+// What gets frozen each time (holdings saved, or new prices): totals, the benchmark levels, and a
+// growth index per side, chained from the snapshot before.
+//
+// Growth is the same holdings revalued: the quantities held at the last snapshot, at today's
+// prices, plus the dividends they paid meanwhile (Fidelity's estimated annual income, for the days
+// between). Money added, holdings bought or sold, reinvested dividends and tax-loss swaps change
+// the quantities, not the growth, because each period starts from the quantities held at its start.
+// Collective trusts and target-date funds keep their dividends inside the price, so they need none.
+const holdOf = (C) => C.pos.filter((p) => p.quantity && p.price != null).map((p) => [`${p.account}|${p.isin || p.symbol}`, p.country === "IN" ? "in" : "us", p.quantity, p.price, p.income || 0, C.inBasket?.(p) ? 1 : 0]);
+function chain(prev, C, today) {
+  const idx0 = prev?.idx, h0 = prev?.hold;
+  if (!idx0 || !h0) return { all: 1, us: 1, in: 1, inUsd: 1, m: 1 };
+  const now = new Map(holdOf(C).map((e) => [e[0], e]));
+  const days = Math.max(0, (Date.parse(today) - Date.parse(prev.date)) / 86400000), fx0 = prev.fx || C.rate || 1, fx1 = C.rate || fx0;
+  const t = { us: [0, 0], in: [0, 0], m: [0, 0] };
+  for (const [k, side, q, p0, inc, m] of h0) {
+    const e = now.get(k); if (!e) continue; // sold since: no end price to measure it by
+    const a = q * p0, b = q * e[3] + inc * days / 365;
+    t[side][0] += a; t[side][1] += b; if (m) { t.m[0] += a; t.m[1] += b; }
+  }
+  const g = ([a, b]) => (a > 0 ? b / a : 1);
+  const all = t.us[0] + t.in[0] / fx0 > 0 ? (t.us[1] + t.in[1] / fx1) / (t.us[0] + t.in[0] / fx0) : 1;
+  const inUsd = t.in[0] > 0 ? (t.in[1] / fx1) / (t.in[0] / fx0) : 1;
+  return { all: idx0.all * all, us: idx0.us * g(t.us), in: idx0.in * g(t.in), inUsd: idx0.inUsd * inUsd, m: (idx0.m ?? 1) * g(t.m) };
+}
+export function snapshotOf(C, D, today, prev) {
   const b = D.invPrices?.benchmarks || {};
-  // cost = money put in (lines with no cost basis at their value), the basis for growth
   return { date: today, fx: C.rate, totalUsd: Math.round(C.combined.value), costUsd: Math.round(C.combined.costAll),
     us: { value: Math.round(C.us.value), cost: Math.round(C.us.costAll) },
     india: { value: Math.round(C.india.value), cost: Math.round(C.india.costAll) },
-    // the managed account: with the money put in typed, account value against it (flows = new money);
-    // else the basket against its cost basis
+    // the managed account: with the money put in typed, account value against it (flows = new money)
     ...(C.managed ? { managed: C.managed.invested ? { value: Math.round(C.managed.acctValue), cost: Math.round(C.managed.invested), basis: "in" } : { value: Math.round(C.managed.value), cost: Math.round(C.managed.cost) } } : {}),
-    bench: Object.fromEntries(Object.entries(b).filter(([, v]) => v?.level != null).map(([k, v]) => [k, v.level])) };
+    bench: Object.fromEntries(Object.entries(b).filter(([, v]) => v?.level != null).map(([k, v]) => [k, v.level])),
+    idx: chain(prev, C, today), hold: holdOf(C) };
+}
+// Adds today's snapshot (replacing one already taken today, or `drop`), chained from the one
+// before. Only the newest two keep their holdings: enough to chain the next one, or to redo today's.
+export function withSnapshot(list, C, D, today, drop) {
+  const rest = (list || []).filter((x) => x.date !== today && x.date !== drop).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const all = [...rest, snapshotOf(C, D, today, rest.at(-1))];
+  return all.map((x, i) => (i < all.length - 2 && x.hold ? (({ hold, ...y }) => y)(x) : x));
 }
 
-// Growth from the first snapshot of the year (or the first ever) to the newest. New money is
-// the change in cost (what was bought), so deposits don't count as growth (Modified Dietz).
+// Growth from the first snapshot of the year (or the first ever) to the newest, from the chained
+// indexes (see above), against benchmark levels chained the same way by the routine (total return).
 // Benchmarks: US = the policy's US mix of index levels; India = Nifty 50 TRI in ₹; combined =
 // both, weighted by your US/India split at the start, India converted to dollars.
 export function growthFrom(snaps, policy, today) {
   const all = [...snaps].sort((a, b) => (a.date < b.date ? -1 : 1));
-  // Only snapshots that carry benchmark levels can be compared (the first upload has none yet).
-  const s = all.filter((x) => x.bench && Object.keys(x.bench).length);
-  if (s.length < 2) return { ready: false, since: all[0]?.date || null };
+  // Only snapshots with benchmark levels and a growth index can be compared.
+  const s = all.filter((x) => x.idx && x.bench && Object.keys(x.bench).length);
+  if (s.length < 2) return { ready: false, since: s[0]?.date || all[0]?.date || null };
   const end = s.at(-1), jan = `${today.slice(0, 4)}-01-01`;
   const before = s.filter((x) => x.date <= jan), start = before.length ? before.at(-1) : s[0];
-  if (start === end) return { ready: false, since: all[0].date };
+  if (start === end) return { ready: false, since: s[0].date };
+  const gi = (k, a = start, z = end) => (a.idx?.[k] && z.idx?.[k] != null ? (z.idx[k] / a.idx[k] - 1) * 100 : null);
   const dietz = (a, b) => {
     if (!a?.value || b?.value == null) return null;
     const flow = a.cost != null && b.cost != null ? b.cost - a.cost : 0;
     return (b.value - a.value - flow) / (a.value + flow / 2) * 100;
   };
-  const r = (k) => (start.bench?.[k] && end.bench?.[k] ? (end.bench[k] / start.bench[k] - 1) * 100 : null);
+  const r = (k, a = start, z = end) => (a.bench?.[k] && z.bench?.[k] ? (z.bench[k] / a.bench[k] - 1) * 100 : null);
   const t = Object.fromEntries((policy.targets || []).map((x) => [x.class, x.target]));
   const parts = [["us_total", (t.us || 0) + (t.employer || 0) + (t.mixed || 0)], ["intl", t.intl || 0], ["us_bonds", t.bond || 0]].filter(([, w]) => w > 0);
   const wsum = parts.reduce((a, [, w]) => a + w, 0);
@@ -212,12 +243,12 @@ export function growthFrom(snaps, policy, today) {
   const inBusd = inB != null && fxMove != null ? ((1 + inB / 100) * (1 + fxMove / 100) - 1) * 100 : null;
   const wIn = start.totalUsd ? (start.india.value / (start.fx || 1)) / start.totalUsd : 0;
   const comB = usB != null && inBusd != null ? (1 - wIn) * usB + wIn * inBusd : null;
-  const inYouInr = dietz(start.india, end.india);
-  const inYouUsd = inYouInr != null && fxMove != null ? ((1 + inYouInr / 100) * (1 + fxMove / 100) - 1) * 100 : null;
-  // compare like with like: both ends measured against money put in, or both against cost basis
-  const mStart = s.find((x) => x.managed && x.date >= start.date && (x.managed.basis || "") === (end.managed?.basis || "")) || null;
-  const managed = mStart && end.managed && mStart !== end ? { from: mStart.date, you: dietz(mStart.managed, end.managed), bench: mStart.bench?.us_total && end.bench?.us_total ? (end.bench.us_total / mStart.bench.us_total - 1) * 100 : null } : null;
+  // The managed account: against the money put in when both ends have it (the true account
+  // return, harvesting swaps included); else the basket's chained index.
+  const mBasis = end.managed?.basis === "in";
+  const mStart = s.find((x) => x.managed && x.date >= start.date && (mBasis ? x.managed.basis === "in" : true)) || null;
+  const managed = mStart && end.managed && mStart !== end ? { from: mStart.date, you: mBasis ? dietz(mStart.managed, end.managed) : gi("m", mStart), bench: r("us_total", mStart) } : null;
   return { ready: true, from: start.date, to: end.date, managed,
-    us: { you: dietz(start.us, end.us), bench: usB }, india: { you: inYouInr, bench: inB, youUsd: inYouUsd, benchUsd: inBusd, fxMove },
-    combined: { you: dietz({ value: start.totalUsd, cost: start.costUsd }, { value: end.totalUsd, cost: end.costUsd }), bench: comB } };
+    us: { you: gi("us"), bench: usB }, india: { you: gi("in"), bench: inB, youUsd: gi("inUsd"), benchUsd: inBusd, fxMove },
+    combined: { you: gi("all"), bench: comB } };
 }

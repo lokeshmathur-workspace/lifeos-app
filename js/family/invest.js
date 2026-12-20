@@ -2,7 +2,7 @@
 //   How we're doing · Update holdings (monthly uploads from Fidelity and Zerodha) · Our policy.
 // Data: investments/*.json in the private Family repo (shapes: the Family repo's CLAUDE.md).
 import { parseFidelity, parseZerodha, classify, CLASSES, CLASS_LABEL, accountType, ACCOUNT_TYPES } from "./invparse.js";
-import { computeInvest, currentPolicy, suggestedPolicy, snapshotOf, fxOf } from "./invcompute.js";
+import { computeInvest, currentPolicy, suggestedPolicy, withSnapshot, fxOf } from "./invcompute.js";
 import { fireRoutine, RoutineError } from "../learning/routine.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -87,8 +87,8 @@ function doingHTML(D, C, F) {
     ${growthNote}
     <details class="inv-how"><summary>How these are worked out</summary><ul>
       <li><b>On what you paid</b> is today's value against the cost basis in the brokers' files (unrealized gain).</li>
-      <li><b>Growth</b> runs from the first snapshot this year (or the first ever) to the newest. New money is taken out using the change in cost basis, so deposits don't count as growth.</li>
-      <li><b>US benchmark</b>: your policy's US targets built from index levels: US stocks (incl. employer stock and target-date funds) → US total market, international → ex-US index, bonds → US bond index.</li>
+      <li><b>Growth</b> runs from the first snapshot this year (or the first ever) to the newest. Each week it's the same holdings revalued: what you held at the last snapshot, at today's prices, plus the dividends they paid (Fidelity's estimated income), chained week to week. Money added, buying, selling and tax-loss swaps don't count as growth. Zerodha's file has no dividend figures, so India's few ETF dividends are left out (about 1% a year on Nifty ETFs).</li>
+      <li><b>US benchmark</b>: your policy's US targets built from total-return levels (price plus dividends and interest): US stocks (incl. employer stock and target-date funds) → US total market, international → ex-US stocks, bonds → US bond market.</li>
       <li><b>India benchmark</b>: Nifty 50 TRI (dividends included), in rupees.</li>
       <li><b>Combined benchmark</b>: the two blended by your US/India split at the start, with India converted to dollars, so a falling rupee lowers it the same way it lowers your India holdings.</li>
       <li>Index levels and prices come from the Sunday routine, each with its source and date.</li></ul></details></div>`;
@@ -260,7 +260,7 @@ export function wireInvest(root, D, ctx) {
   const firstBench = lastSnap && !hasBench(lastSnap) && Object.values(D.invPrices?.benchmarks || {}).some((v) => v?.level != null) && (D.invPrices.asOf || "") >= last;
   if (C && !F.invSnapTried && (!last || firstBench || (D.invPrices?.asOf && D.invPrices.asOf > last && last < today))) {
     F.invSnapTried = true;
-    store.update("investments/snapshots.json", { snapshots: [] }, (s) => ({ snapshots: [...(s.snapshots || []).filter((x) => x.date !== today && !(firstBench && x.date === last)), snapshotOf(C, D, today)] }), "family: investments snapshot").then(draw).catch(() => {});
+    store.update("investments/snapshots.json", { snapshots: [] }, (s) => ({ snapshots: withSnapshot(s.snapshots, C, D, today, firstBench ? last : null) }), "family: investments snapshot").then(draw).catch(() => {});
   }
   if ((F.invStep === "upload" || !C) && !F.fxAuto && !F.fxTried) {
     F.fxTried = true;
@@ -415,7 +415,7 @@ export function wireInvest(root, D, ctx) {
         // The suggested policy is worked out from the holdings just saved (e.g. today's India share).
         if (F.invEmp) { await store.update("investments/policy.json", null, (p) => ({ ...(p || suggestedPolicy(D2.config, today, D2.inv, fxOf(D2)?.usdInr)), employer: F.invEmp, updatedAt: now }), "family: investment policy (employer)"); D2 = ctx.data(); }
         const C2 = computeInvest(D2, today);
-        if (C2) await store.update("investments/snapshots.json", { snapshots: [] }, (s) => ({ snapshots: [...(s.snapshots || []).filter((x) => x.date !== today), snapshotOf(C2, D2, today)] }), "family: investments snapshot");
+        if (C2) await store.update("investments/snapshots.json", { snapshots: [] }, (s) => ({ snapshots: withSnapshot(s.snapshots, C2, D2, today) }), "family: investments snapshot");
         F.invImport = {}; F.invOwner = {}; F.invCls = {}; F.invManaged = {}; F.invLT = {}; F.invEmp = undefined; F.invStep = "doing";
         flash("Holdings saved.");
       } catch (err) { flash("Couldn't save: " + (err.message || err), true); }
