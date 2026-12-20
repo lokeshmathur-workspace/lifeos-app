@@ -170,7 +170,7 @@ export function computeInvest(D, today) {
 
   const tdNoMix = targetDate.filter((t) => !t.lt);
   if (tdNoMix.length) house.push({ level: "warn", title: "Target-date fund without its mix", text: `${tdNoMix.map((t) => t.name).join(", ")}: add today's stock/bond split from the fund's fact sheet (Update holdings), so the mix above counts it properly.` });
-  return { policy, fx, rate, pos, inBasket, total, combined, us: side(us, "USD"), india: { ...side(ind, "INR"), usd: side(ind, "USD").value }, mix, holdings, accounts, rules, house, growth, inPct, managed, targetDate, lookedThrough };
+  return { policy, fx, rate, pos, inBasket, ltOf, total, combined, us: side(us, "USD"), india: { ...side(ind, "INR"), usd: side(ind, "USD").value }, mix, holdings, accounts, rules, house, growth, inPct, managed, targetDate, lookedThrough };
 }
 
 // What gets frozen each time (holdings saved, or new prices): totals, the benchmark levels, and a

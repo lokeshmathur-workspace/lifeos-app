@@ -1,9 +1,11 @@
-// Family → Investments: a tab of its own (the Money tab is untouched). Three steps:
-//   How we're doing · Update holdings (monthly uploads from Fidelity and Zerodha) · Our policy.
+// Family → Investments: a tab of its own (the Money tab is untouched). Five steps:
+//   How we're doing · Risk review · Research desk (invresearch.js) · Update holdings (monthly
+//   uploads from Fidelity and Zerodha) · Our policy.
 // Data: investments/*.json in the private Family repo (shapes: the Family repo's CLAUDE.md).
 import { parseFidelity, parseZerodha, classify, CLASSES, CLASS_LABEL, accountType, ACCOUNT_TYPES } from "./invparse.js";
 import { computeInvest, currentPolicy, suggestedPolicy, withSnapshot, fxOf } from "./invcompute.js";
 import { fireRoutine, RoutineError } from "../learning/routine.js";
+import { riskHTML, researchHTML, riskDue, researchClick, researchChange, researchInput } from "./invresearch.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const fmtD = (iso) => (iso ? new Date(iso.slice(0, 10) + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "");
@@ -26,7 +28,7 @@ const inrFull = (n) => (n == null ? "–" : `${n < 0 ? "−" : ""}₹${Math.roun
 const pct = (v, d = 1, sign = true) => (v == null ? "–" : `${sign && v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(d)}%`);
 const pts = (a, b) => (a == null || b == null ? null : a - b);
 const cls = (v) => (v == null ? "" : v >= 0 ? "up" : "down");
-const STEPS = [["doing", "How we're doing"], ["upload", "Update holdings"], ["policy", "Our policy"]];
+const STEPS = [["doing", "How we're doing"], ["risk", "Risk review"], ["research", "Research desk"], ["upload", "Update holdings"], ["policy", "Our policy"]];
 const OWNERS = [["lokesh", "Lokesh"], ["archana", "Archana"], ["both", "Joint"]];
 const SKIP = ["skip", "Leave out (not ours)"];
 const LT_KEYS = [["us", "US stocks"], ["intl", "Intl stocks"], ["bond", "Bonds"], ["cash", "Cash"], ["other", "Other"]];
@@ -59,8 +61,10 @@ function defaultOwner(H, b, name, me, tail) {
 export function investHTML(D, F, today) {
   const C = computeInvest(D, today);
   const step = F.invStep || (C ? "doing" : "upload");
-  const nav = `<div class="inv-steps" role="group" aria-label="Investments">${STEPS.map(([k, l]) => `<button data-iact="step" data-k="${k}" aria-pressed="${k === step}">${l}</button>`).join("")}</div>`;
-  const body = step === "upload" ? uploadHTML(D, F, today) : step === "policy" ? policyHTML(D, F, today) : doingHTML(D, C, F);
+  const due = C && riskDue(D, today);
+  const nav = `<div class="inv-steps" role="group" aria-label="Investments">${STEPS.map(([k, l]) => `<button data-iact="step" data-k="${k}" aria-pressed="${k === step}">${l}${k === "risk" && due ? ` <span class="inv-due">due</span>` : ""}</button>`).join("")}</div>`;
+  const body = step === "upload" ? uploadHTML(D, F, today) : step === "policy" ? policyHTML(D, F, today)
+    : !C ? doingHTML(D, C, F) : step === "risk" ? (F.invMemo ? researchHTML(D, C, F, today) : riskHTML(D, C, F, today)) : step === "research" ? researchHTML(D, C, F, today) : doingHTML(D, C, F);
   return `<div class="inv">${nav}${sourcesLine(D, C)}${body}</div>`;
 }
 
@@ -139,7 +143,7 @@ function doingHTML(D, C, F) {
       <td class="n">${h.currency === "INR" ? `${inrFull(h.value)}<br><span class="sub">${usd(h.usd, true)}</span>` : usd(h.usd, true)}</td><td class="n">${h.share.toFixed(1)}%</td><td class="n ${cls(h.r1y)}">${pct(h.r1y)}</td><td class="n ${cls(h.gainPct)}">${pct(h.gainPct)}</td>
       <td>${(h.kind === "stock" || h.cls === "employer") && h.share > maxS ? `<span class="inv-chip warn">over ${maxS}%</span>` : ""}${h.country === "IN" && (h.kind === "mf" || h.kind === "etf") && P.usTaxpayer !== false ? `<span class="inv-chip warn">PFIC?</span>` : ""}</td></tr>`; }).join("")}</table></div>
     ${C.holdings.length > 12 ? `<button class="fm-link" data-iact="allhold">${F.invAllHold ? "Show the top 12" : `Show all ${C.holdings.length}`}</button>` : ""}
-    <p class="sub">1-yr is each holding's own return over the last year, from Fidelity's file (Zerodha's file doesn't include it). Coming next: the 3- and 5-year projection, the quarterly Risk review and the Research desk.</p></div>`;
+    <p class="sub">1-yr is each holding's own return over the last year, from Fidelity's file (Zerodha's file doesn't include it). Coming next: the 3- and 5-year projection, and each holding against its own benchmark.</p></div>`;
 
   return `<div class="fm-bento">${top}${mix}${checks}${managedTile}${tdTile}${where}${hold}</div>`;
 }
@@ -266,8 +270,10 @@ export function wireInvest(root, D, ctx) {
     F.fxTried = true;
     fetch("https://api.frankfurter.app/latest?from=USD&to=INR").then((r) => r.json()).then((j) => { if (j?.rates?.INR) { F.fxAuto = { rate: j.rates.INR, date: j.date, source: "frankfurter.app (ECB)" }; draw(); } }).catch(() => {});
   }
+  box.addEventListener("input", (e) => researchInput(e.target, box));
   box.addEventListener("change", async (e) => {
     const t = e.target;
+    if (researchChange(t, F, draw, box)) return;
     if (t.dataset.ifile) return readFile(t.dataset.ifile, t.files?.[0]);
     if (t.dataset.iown) { (F.invOwner ||= {})[t.dataset.iown] = t.value; return draw(); }
     if (t.dataset.imgd) { (F.invManaged ||= {})[t.dataset.imgd] = t.checked; return draw(); }
@@ -319,7 +325,9 @@ export function wireInvest(root, D, ctx) {
     const t = e.target.closest("[data-iact]");
     if (!t || t.disabled) return;
     const act = t.dataset.iact;
-    if (act === "step") { F.invStep = t.dataset.k; if (t.dataset.k === "policy") F.invPol = null; draw(); window.scrollTo(0, 0); return; }
+    if (act === "step") { F.invStep = t.dataset.k; F.invMemo = null; if (t.dataset.k === "policy") F.invPol = null; draw(); window.scrollTo(0, 0); return; }
+    try { if (await researchClick(act, t, ctx, D, box)) return; }
+    catch (err) { flash("Couldn't save: " + (err.message || err), true); t.disabled = false; return; }
     if (act === "allhold") { F.invAllHold = !F.invAllHold; return draw(); }
     if (act === "prices") {
       try { await fireRoutine("family prices"); F.invRun = { at: Date.now() }; flash("Fetching prices and the ₹/$ rate. Tap Check now in a few minutes."); }

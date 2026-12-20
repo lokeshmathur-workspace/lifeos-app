@@ -30,6 +30,8 @@ export const FILES = {
   invPolicy: ["investments/policy.json", null],
   invSnapshots: ["investments/snapshots.json", { snapshots: [] }],
   invPrices: ["investments/prices.json", null],
+  invResearch: ["investments/research.json", { items: [] }],
+  invPlan: ["investments/plan.json", { items: [] }],
 };
 
 export class FamilyStore {
