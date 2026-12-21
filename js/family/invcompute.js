@@ -5,6 +5,7 @@ import { CLASSES, classify } from "./invparse.js";
 const ageOn = (birthYear, today) => +today.slice(0, 4) - birthYear;
 
 // A starting policy, until they approve their own: bonds grow with age, the rest stays stocks.
+// US stocks include employer stock; the employer row is only its cap (target 0, not part of the 100).
 // India starts from where you are today (how much to keep in rupees is your call, not a formula).
 export function suggestedPolicy(cfg, today, H = null, fx = null) {
   const me = (cfg?.finance?.retirement?.people || []).find((p) => p.id === "lokesh");
@@ -50,6 +51,21 @@ export function currentPolicy(D, today, rate = fxOf(D)?.usdInr) {
   return { ...suggestedPolicy(D.config, today, D.inv, rate), ...(P?.employer ? { employer: P.employer } : {}), ...(P?.usTaxpayer === false ? { usTaxpayer: false } : {}) };
 }
 
+// The mix by kind, against the policy. Employer stock is a US stock: it counts inside "US stocks"
+// (the policy's US range includes it) and shows again beneath it, against its own cap.
+export const notEmployer = (t) => t.class !== "employer";
+export function mixRows(by, T, policy, withTargets) {
+  const amt = (k) => (k === "us" ? (by.us || 0) + (by.employer || 0) : by[k] || 0), D = T || 1;
+  const order = ["us", "employer", ...CLASSES.map(([k]) => k).filter((k) => k !== "us" && k !== "employer")];
+  const label = Object.fromEntries(CLASSES);
+  return order.map((k) => {
+    const v = amt(k), pct = v / D * 100, t = withTargets ? (policy.targets || []).find((x) => x.class === k) || null : null;
+    const status = !t ? "none" : pct > t.max + 0.05 ? "over" : pct < t.min - 0.05 ? "under" : "ok";
+    return { cls: k, label: k === "employer" ? `of which ${policy.employer || "employer stock"}` : k === "us" && v && by.employer ? `US stocks (incl. ${policy.employer || "employer"})` : label[k],
+      name: k === "employer" ? `Employer stock${policy.employer ? ` (${policy.employer})` : ""}` : label[k], pct, value: v, amt: v, target: t, status, ...(k === "employer" ? { within: "us" } : {}) };
+  });
+}
+
 export function computeInvest(D, today) {
   const H = D.inv, cfg = D.config;
   if (!H?.positions?.length) return null;
@@ -90,11 +106,7 @@ export function computeInvest(D, today) {
     else byClass[p.cls] += p.usd || 0;
   }
   const lookedThrough = pos.filter((p) => p.cls === "mixed" && ltOf(p)).reduce((t, p) => t + (p.usd || 0), 0);
-  const mix = CLASSES.map(([k, label]) => {
-    const pct = byClass[k] / T * 100, t = (policy.targets || []).find((x) => x.class === k);
-    const status = !t ? "none" : pct > t.max + 0.05 ? "over" : pct < t.min - 0.05 ? "under" : "ok";
-    return { cls: k, label, pct, value: byClass[k], target: t || null, status };
-  }).filter((m) => m.value > 0 || (m.target && m.target.target > 0));
+  const mix = mixRows(byClass, T, policy, true).filter((m) => m.value > 0 || (m.target && m.target.target > 0));
 
   // holdings: the same thing in several accounts counts once
   const merged = new Map();
@@ -151,7 +163,7 @@ export function computeInvest(D, today) {
   if (R.indiaMin != null || R.indiaMax != null) rules.push(!ind.length && !H.sources?.zerodha ? { level: "info", title: `India between ${R.indiaMin ?? 0}% and ${R.indiaMax ?? 100}%`, text: "Checked once the Zerodha holdings are uploaded." }
     : { level: rate == null ? "info" : inPct < (R.indiaMin ?? 0) || inPct > (R.indiaMax ?? 100) ? "warn" : "ok", title: `India between ${R.indiaMin ?? 0}% and ${R.indiaMax ?? 100}%`, text: rate == null ? "Needs the ₹/$ rate." : `${inPct.toFixed(0)}%.` });
   const off = mix.filter((m) => m.status === "over" || m.status === "under");
-  rules.push(off.length ? { level: "warn", title: "Every kind of investment inside its range", text: off.map((m) => `${m.label} ${m.pct.toFixed(0)}% (${m.target.min}–${m.target.max})`).join(" · ") } : { level: "ok", title: "Every kind of investment inside its range", text: "Nothing to rebalance." });
+  rules.push(off.length ? { level: "warn", title: "Every kind of investment inside its range", text: off.map((m) => `${m.name} ${m.pct.toFixed(0)}% (${m.target.min}–${m.target.max})`).join(" · ") } : { level: "ok", title: "Every kind of investment inside its range", text: "Nothing to rebalance." });
   // Each account by its own upload date (two Fidelity logins are uploaded separately).
   const stale = accounts.filter((a) => a.asOf && (Date.parse(today) - Date.parse(a.asOf)) / 86400000 > 35);
   if (stale.length) house.push({ level: "warn", title: `${stale.length === 1 ? "An account's" : `${stale.length} accounts'`} holdings are over a month old`, text: `${stale.map((a) => `${a.name} (${Math.round((Date.parse(today) - Date.parse(a.asOf)) / 86400000)} days)`).join(", ")}: upload this month's file on Update holdings.` });
@@ -236,7 +248,7 @@ export function growthFrom(snaps, policy, today) {
   };
   const r = (k, a = start, z = end) => (a.bench?.[k] && z.bench?.[k] ? (z.bench[k] / a.bench[k] - 1) * 100 : null);
   const t = Object.fromEntries((policy.targets || []).map((x) => [x.class, x.target]));
-  const parts = [["us_total", (t.us || 0) + (t.employer || 0) + (t.mixed || 0)], ["intl", t.intl || 0], ["us_bonds", t.bond || 0]].filter(([, w]) => w > 0);
+  const parts = [["us_total", (t.us || 0) + (t.mixed || 0)] /* US stocks include employer stock */, ["intl", t.intl || 0], ["us_bonds", t.bond || 0]].filter(([, w]) => w > 0);
   const wsum = parts.reduce((a, [, w]) => a + w, 0);
   const usB = parts.every(([k]) => r(k) != null) && wsum ? parts.reduce((a, [k, w]) => a + r(k) * w / wsum, 0) : null;
   const inB = r("nifty50_tri"), fxMove = start.fx && end.fx ? (start.fx / end.fx - 1) * 100 : null;

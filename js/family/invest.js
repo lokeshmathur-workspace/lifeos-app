@@ -3,7 +3,7 @@
 //   uploads from Fidelity and Zerodha) · Our policy.
 // Data: investments/*.json in the private Family repo (shapes: the Family repo's CLAUDE.md).
 import { parseFidelity, parseZerodha, classify, CLASSES, CLASS_LABEL, accountType, ACCOUNT_TYPES } from "./invparse.js";
-import { computeInvest, currentPolicy, suggestedPolicy, withSnapshot, fxOf } from "./invcompute.js";
+import { computeInvest, currentPolicy, suggestedPolicy, withSnapshot, fxOf, notEmployer } from "./invcompute.js";
 import { fireRoutine, RoutineError } from "../learning/routine.js";
 import { projectionHTML } from "./invproject.js";
 import { riskHTML, researchHTML, riskDue, researchClick, researchChange, researchInput } from "./invresearch.js";
@@ -104,7 +104,8 @@ function doingHTML(D, C, F, today) {
     <div class="inv-alloc">${C.mix.map((m) => {
       const t = m.target, w = (v) => `${(v / scale * 100).toFixed(1)}%`;
       const note = !t ? "" : t.max >= 100 && !t.target ? " · no target" : t.class === "employer" || t.target === 0 ? ` · max ${t.max}` : ` · target ${t.target} (${t.min}–${t.max})`;
-      return `<div class="inv-arow"><span>${esc(m.label)}</span><div class="inv-bar">${t && t.max < 100 ? `<div class="band" style="left:${w(t.min)};width:${w(t.max - t.min)}"></div>` : ""}<div class="fill ${m.status}" style="width:${w(m.pct)}"></div></div><span class="d ${m.status}">${m.pct.toFixed(0)}%${note}</span></div>`; }).join("")}</div></div>`;
+      return `<div class="inv-arow${m.within ? " sub" : ""}"><span>${esc(m.label)}</span><div class="inv-bar">${t && t.max < 100 ? `<div class="band" style="left:${w(t.min)};width:${w(t.max - t.min)}"></div>` : ""}<div class="fill ${m.status}" style="width:${w(m.pct)}"></div></div><span class="d ${m.status}">${m.pct.toFixed(0)}%${note}</span></div>`; }).join("")}</div>
+    ${C.mix.some((m) => m.within && m.value > 0) ? `<p class="sub">US stocks include ${esc(P.employer || "your employer's stock")}; the indented row is ${esc(P.employer || "it")} alone, against its cap.</p>` : ""}</div>`;
 
   const check = (x) => `<li><span class="i ${x.level}">${x.level === "ok" ? "✓" : x.level === "info" ? "i" : "!"}</span><div><b>${esc(x.title)}</b><span>${esc(x.text)}</span></div></li>`;
   const checks = `<div class="fm-tile s2"><h3 class="fm-name sm">Checks</h3>
@@ -225,12 +226,13 @@ function uploadHTML(D, F, today) {
 /* ── Our policy ── */
 function policyHTML(D, F, today) {
   const P = (F.invPol ||= structuredClone(currentPolicy(D, today)));
-  const tsum = P.targets.reduce((t, x) => t + (+x.target || 0), 0);
+  const tsum = P.targets.filter(notEmployer).reduce((t, x) => t + (+x.target || 0), 0);
   return `<div class="fm-bento"><div class="fm-tile s4 inv-pol">
     <h3 class="fm-name sm">Our investment policy</h3>
     <p class="sub">One page you agree on once a year: a target share for each kind of investment, the range it may drift in before you rebalance, and a few rules. The dashboard measures you against it. ${P.status === "approved" ? `Approved ${fmtD(P.approvedAt)}.` : "This one is <b>suggested</b> from your age and retirement date; change anything, then approve it."}</p>
     <div class="fam-scroll"><table class="inv-table"><tr><th>Kind</th><th class="n">Target %</th><th class="n">Lowest %</th><th class="n">Highest %</th></tr>
-    ${P.targets.map((t, i) => `<tr><td>${esc(CLASS_LABEL[t.class])}</td>${["target", "min", "max"].map((k) => `<td class="n"><input type="number" min="0" max="100" step="1" data-ipol="${i}:${k}" value="${t[k]}"></td>`).join("")}</tr>`).join("")}
+    ${P.targets.map((t, i) => t.class === "employer" ? `<tr><td>${esc(CLASS_LABEL[t.class])}${P.employer ? ` (${esc(P.employer)})` : ""}<br><span class="sub">part of US stocks above: only a cap</span></td><td class="n sub">–</td><td class="n sub">–</td><td class="n"><input type="number" min="0" max="100" step="1" data-ipol="${i}:max" value="${t.max}"></td></tr>`
+      : `<tr><td>${esc(CLASS_LABEL[t.class])}${t.class === "us" ? `<br><span class="sub">including ${esc(P.employer || "employer stock")}</span>` : ""}</td>${["target", "min", "max"].map((k) => `<td class="n"><input type="number" min="0" max="100" step="1" data-ipol="${i}:${k}" value="${t[k]}"></td>`).join("")}</tr>`).join("")}
     <tr><td><b>Targets add up to</b></td><td class="n"><b data-itsum class="${tsum === 100 ? "up" : "down"}">${tsum}%</b></td><td colspan="2" class="sub">Should be 100%.</td></tr></table></div>
     <div class="inv-rules">
       <label>No single stock above <input type="number" min="1" max="100" data-irule="maxSingleStock" value="${P.rules?.maxSingleStock ?? 10}"> %</label>
@@ -302,7 +304,7 @@ export function wireInvest(root, D, ctx) {
     if (t.dataset.ifx !== undefined) { F.invFx = +t.value || null; return; }
     if (t.dataset.ipol) {
       const [i, k] = t.dataset.ipol.split(":"); F.invPol.targets[+i][k] = +t.value;
-      const tsum = F.invPol.targets.reduce((a, x) => a + (+x.target || 0), 0), out = box.querySelector("[data-itsum]"), btn = box.querySelector("[data-iact=approve]");
+      const tsum = F.invPol.targets.filter(notEmployer).reduce((a, x) => a + (+x.target || 0), 0), out = box.querySelector("[data-itsum]"), btn = box.querySelector("[data-iact=approve]");
       if (out) { out.textContent = `${tsum}%`; out.className = tsum === 100 ? "up" : "down"; }
       if (btn) btn.disabled = tsum !== 100;
       return;
@@ -337,7 +339,8 @@ export function wireInvest(root, D, ctx) {
     }
     if (act === "approve") {
       const P = F.invPol, now = new Date().toISOString();
-      if (P.targets.reduce((a, x) => a + (+x.target || 0), 0) !== 100) return flash("The targets need to add up to 100%.", true);
+      P.targets = P.targets.map((x) => (x.class === "employer" ? { ...x, target: 0, min: 0 } : x));
+      if (P.targets.filter(notEmployer).reduce((a, x) => a + (+x.target || 0), 0) !== 100) return flash("The targets need to add up to 100%.", true);
       const bad = P.targets.find((x) => !(x.min <= x.target && x.target <= x.max));
       if (bad) return flash(`${CLASS_LABEL[bad.class]}: the target has to sit between its lowest and highest.`, true);
       F.invPol = null; F.invStep = "doing";

@@ -3,6 +3,7 @@
 // can be reached, stress tests, the what-if, the profile that fills the prompts' [brackets], and
 // the frozen inputs each research request carries to the routine (Mode I in the Family repo).
 import { CLASSES, CLASS_LABEL, ACCOUNT_TYPES } from "./invparse.js";
+import { mixRows } from "./invcompute.js";
 
 export const SCOPES = [["all", "Everything"], ["us", "US only"], ["in", "India only"]];
 export const SCOPE_LABEL = Object.fromEntries(SCOPES);
@@ -39,12 +40,10 @@ export function bucketsOf(C, scope, only) {
 }
 const total = (bs) => bs.reduce((t, b) => t + b.amt, 0);
 function mixOf(bs, policy, scope) {
-  const T = total(bs) || 1, by = {};
+  const by = {};
   for (const b of bs) by[b.cls] = (by[b.cls] || 0) + b.amt;
-  return CLASSES.map(([k, label]) => {
-    const t = scope === "all" ? (policy.targets || []).find((x) => x.class === k) : null, pct = (by[k] || 0) / T * 100;
-    return { cls: k, label, amt: by[k] || 0, pct, target: t && t.max < 100 ? t : null, status: !t || t.max >= 100 ? "none" : pct > t.max + 0.05 ? "over" : pct < t.min - 0.05 ? "under" : "ok" };
-  }).filter((m) => m.pct >= 0.05 || m.target?.target > 0);
+  return mixRows(by, total(bs), policy, scope === "all").map((m) => ({ ...m, target: m.target && m.target.max < 100 ? m.target : null, status: !m.target || m.target.max >= 100 ? "none" : m.status }))
+    .filter((m) => m.pct >= 0.05 || m.target?.target > 0);
 }
 // A scenario's change for the whole scope, as % and money, with each kind's part.
 function stressOf(bs, s, base) {
@@ -124,7 +123,7 @@ export function profileOf(D, C, V, today) {
   const retireYear = me?.birthYear && R.retireAge ? me.birthYear + R.retireAge : null;
   const adds = (D.config?.finance?.payFirst?.contributions || []).reduce((t, c) => t + (+c.perPaycheck || 0) * (PER_MONTH[c.schedule] || 0), 0);
   const t = Object.fromEntries((P.targets || []).map((x) => [x.class, x.target || 0]));
-  const stocks = (t.us || 0) + (t.intl || 0) + (t.india || 0) + (t.employer || 0) + (t.mixed || 0);
+  const stocks = (t.us || 0) + (t.intl || 0) + (t.india || 0) + (t.mixed || 0); // US includes employer stock
   const risk = pr.risk ? (RISK_LEVELS.find(([k]) => k === pr.risk) || [, pr.risk])[1] : stocks >= 85 ? "Aggressive growth" : stocks >= 70 ? "Growth" : stocks >= 45 ? "Moderate" : "Conservative";
   const types = [...new Set(C.pos.filter(inScope(V.scope)).map((p) => ACCOUNT_TYPES[p.acct.type] || p.acct.type))];
   const money = (v) => (v == null ? "–" : V.base === "INR" ? `₹${Math.round(v).toLocaleString("en-IN")}` : `$${Math.round(v).toLocaleString("en-US")}`);
@@ -150,7 +149,7 @@ export function researchInputs(D, C, V, today, plan) {
   return {
     asOf: today, scope: V.scope, currency: V.base, fx: C.rate ? { usdInr: r(C.rate, 2), date: C.fx?.date || null } : null,
     total: { [V.base === "INR" ? "inr" : "usd"]: Math.round(V.total), ...(V.base === "USD" && V.totalInr ? { inr: Math.round(V.totalInr) } : {}), ...(V.base === "INR" && V.totalUsd ? { usd: Math.round(V.totalUsd) } : {}) },
-    mix: V.mix.map((m) => ({ class: m.cls, label: m.label, pct: r(m.pct), ...(m.target ? { target: m.target.target, min: m.target.min, max: m.target.max } : {}) })),
+    mix: V.mix.map((m) => ({ class: m.cls, label: m.label, pct: r(m.pct), ...(m.within ? { within: m.within } : {}), ...(m.target ? { target: m.target.target, min: m.target.min, max: m.target.max } : {}) })),
     holdings: V.holdings.slice(0, 30).map((h) => ({ name: h.basket ? h.name : h.name, symbol: h.basket ? "MANAGED" : h.symbol, ...(h.key && !h.basket && /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(h.key) ? { isin: h.key } : {}), kind: h.kind, class: h.cls, pct: r(h.pct), value: Math.round(h.amt), r1y: r(h.r1y), gainPct: r(h.gainPct) })),
     more: Math.max(0, V.holdings.length - 30),
     concentration: { holdings: V.conc.count, top10Pct: r(V.conc.top10), singleStocksPct: r(V.conc.singlePct), employerPct: r(V.conc.employerPct), largest: V.conc.largest ? { symbol: V.conc.largest.symbol, pct: r(V.conc.largest.pct) } : null, maxSingleStock: V.conc.maxSingle },

@@ -47,7 +47,7 @@ const emptyScope = (F, scope) => `<div class="fm-tile s4 inv-empty"><h3 class="f
 
 function mixBars(V) {
   const scale = Math.max(30, ...V.mix.map((m) => Math.max(m.pct, m.target?.max ?? 0))) + 5, w = (v) => `${(v / scale * 100).toFixed(1)}%`;
-  return `<div class="inv-alloc">${V.mix.map((m) => `<div class="inv-arow"><span>${esc(m.label)}</span><div class="inv-bar">${m.target ? `<div class="band" style="left:${w(m.target.min)};width:${w(m.target.max - m.target.min)}"></div>` : ""}<div class="fill ${m.status === "none" ? "ok" : m.status}" style="width:${w(m.pct)}"></div></div><span class="d ${m.status}">${m.pct.toFixed(m.pct < 1 ? 1 : 0)}%${m.target ? ` · ${m.target.min}–${m.target.max}` : ""}</span></div>`).join("")}</div>`;
+  return `<div class="inv-alloc">${V.mix.map((m) => `<div class="inv-arow${m.within ? " sub" : ""}"><span>${esc(m.label)}</span><div class="inv-bar">${m.target ? `<div class="band" style="left:${w(m.target.min)};width:${w(m.target.max - m.target.min)}"></div>` : ""}<div class="fill ${m.status === "none" ? "ok" : m.status}" style="width:${w(m.pct)}"></div></div><span class="d ${m.status}">${m.pct.toFixed(m.pct < 1 ? 1 : 0)}%${m.target ? ` · ${m.target.min}–${m.target.max}` : ""}</span></div>`).join("")}</div>`;
 }
 
 /* ── Risk review ── */

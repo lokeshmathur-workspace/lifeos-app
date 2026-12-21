@@ -100,7 +100,7 @@ export function projection(D, C, today) {
   const now = run(cma, states, cw, yearly / 12, null);
   // Rebalanced each year to the policy's targets, from the same markets.
   const tgt = Object.fromEntries((C.policy.targets || []).map((t) => [t.class, t.target || 0]));
-  const want = { us: (tgt.us || 0) + (tgt.mixed || 0) * 0.6, intl: tgt.intl || 0, india: tgt.india || 0, bond: (tgt.bond || 0) + (tgt.mixed || 0) * 0.4, cash: tgt.cash || 0, single: tgt.employer || 0, other: tgt.other || 0 };
+  const want = { us: Math.max(0, (tgt.us || 0) - (tgt.employer || 0)) + (tgt.mixed || 0) * 0.6, intl: tgt.intl || 0, india: tgt.india || 0, bond: (tgt.bond || 0) + (tgt.mixed || 0) * 0.4, cash: tgt.cash || 0, single: tgt.employer || 0, other: tgt.other || 0 };
   const rs = [...K, "single"].filter((c) => want[c] > 0).map((c) => ({ cls: c, inr: c === "india", amt: 0 }));
   const wsum = rs.reduce((t, s) => t + want[s.cls], 0);
   let rebal = null;
