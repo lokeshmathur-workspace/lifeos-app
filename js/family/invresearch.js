@@ -42,6 +42,16 @@ function seedOf(src, from) {
   if (from.change != null) { const c = src?.result?.changes?.find((y) => y.id === from.change); return c && { subject: c.title, note: c.detail || "" }; }
   const r = src?.result?.risks?.[from.risk]; return r?.hedge && { subject: `Hedge: ${r.title}`, note: r.hedge };
 }
+// A hedge worth screening for (not "None needed").
+const hedgeable = (r) => !!r?.hedge && !/^\s*(none|no hedge|not needed|nothing)\b/i.test(r.hedge);
+const SEARCH = `<svg class="inv-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
+// The "Find candidates" control for one change or hedge of report x: start it, or show the screen it started.
+function findBtn(D, x, key, label) {
+  const s = screenFor(D, x.id, key), tag = label ? `<span class="inv-findl">${esc(label)}</span>` : "";
+  if (s?.status === "pending") return `<div class="inv-find">${tag}<button class="inv-findb busy" data-iact="open" data-k="${esc(s.id)}"><span class="inv-spin"></span>Finding candidates… see it</button></div>`;
+  if (s?.status === "ready") return `<div class="inv-find">${tag}<button class="inv-findb done" data-iact="open" data-k="${esc(s.id)}">${SEARCH}See the candidates <span class="sub">${fmtD(s.draftedAt)}</span></button><button class="fm-link" data-iact="screenfrom" data-k="${esc(x.id)}" ${key.change != null ? `data-c="${esc(key.change)}"` : `data-r="${key.risk}"`}>Run again</button></div>`;
+  return `<div class="inv-find">${tag}<button class="inv-findb" data-iact="screenfrom" data-k="${esc(x.id)}" ${key.change != null ? `data-c="${esc(key.change)}"` : `data-r="${key.risk}"`}>${SEARCH}${s?.status === "failed" ? "Try finding candidates again" : "Find candidates for this"}</button></div>`;
+}
 function fromLine(x, D) {
   if (!x.from?.id) return "";
   const src = itemsOf(D).find((y) => y.id === x.from.id), what = seedOf(src, x.from);
@@ -110,16 +120,11 @@ function resultHTML(x, D, F, today, compact) {
   const heat = R.heat?.rows?.length ? `<h4>Risk heat map <span class="sub">1 = low risk, 5 = high</span></h4><div class="fam-scroll"><table class="inv-table inv-heat"><tr><th>Sleeve</th><th class="n">Share</th>${(R.heat.cols || HEAT_COLS).map((c) => `<th class="n">${esc(c)}</th>`).join("")}</tr>
     ${R.heat.rows.map((r) => `<tr><td>${esc(r.name)}</td><td class="n">${r.share == null ? "–" : `${(+r.share).toFixed(0)}%`}</td>${(r.cells || []).map(cell).join("")}</tr>`).join("")}</table></div>` : "";
   // "Find candidates": a screen seeded from one change or one hedge, linked back here.
-  const find = (key) => {
-    const s = screenFor(D, x.id, key);
-    if (s?.status === "pending") return `<span class="sub inv-cand">Finding candidates… <button class="fm-link" data-iact="open" data-k="${esc(s.id)}">see it</button></span>`;
-    if (s?.status === "ready") return `<span class="inv-cand"><button class="fm-link" data-iact="open" data-k="${esc(s.id)}">Candidates (${fmtD(s.draftedAt)})</button></span>`;
-    return `<span class="inv-cand"><button class="fm-link" data-iact="screenfrom" data-k="${esc(x.id)}" ${key.change != null ? `data-c="${esc(key.change)}"` : `data-r="${key.risk}"`}>${s?.status === "failed" ? "Try finding candidates again" : "Find candidates for this"}</button></span>`;
-  };
-  const risks = R.risks?.length ? `<h4>The ${R.risks.length === 3 ? "3 " : ""}biggest risks</h4><ol class="inv-risks">${R.risks.map((r, i) => `<li><b>${esc(r.title)}</b>${r.text ? `<span>${esc(r.text)}</span>` : ""}${r.hedge ? `<span class="inv-hedge"><b>Hedge:</b> ${esc(r.hedge)}</span>${find({ risk: i })}` : ""}</li>`).join("")}</ol>` : "";
-  const changes = R.changes?.length ? `<h4>Suggested changes</h4><p class="sub">Accept one and it goes on your plan; the next review checks it happened. “Find candidates” asks the equity analyst for specific stocks or funds that make the change without adding to the risks above.</p><ul class="inv-changes">${R.changes.map((c) => { const p = plan.find((y) => y.id === `${x.id}:${c.id}`);
-    return `<li><div><b>${esc(c.title)}</b>${c.detail ? `<span class="sub">${esc(c.detail)}</span>` : ""}${find({ change: c.id })}</div><div class="inv-planb">${p ?`<span class="inv-chip ${p.status === "later" ? "" : "ok"}">${p.status === "later" ? "Not now" : p.status === "done" ? "Done" : p.status === "dropped" ? "Dropped" : "On the plan"}</span>${p.status === "later" ? ` <button class="fm-link" data-iact="planset" data-k="${esc(p.id)}" data-v="accepted">Accept</button>` : ""}`
-      : `<button class="fm-btn sm" data-iact="plan" data-k="${esc(x.id)}" data-c="${esc(c.id)}" data-v="accepted">Accept</button><button class="fm-link" data-iact="plan" data-k="${esc(x.id)}" data-c="${esc(c.id)}" data-v="later">Not now</button>`}</div></li>`; }).join("")}</ul>` : "";
+  const find = (key) => findBtn(D, x, key);
+  const risks = R.risks?.length ? `<h4>The ${R.risks.length === 3 ? "3 " : ""}biggest risks</h4><ol class="inv-risks">${R.risks.map((r, i) => `<li><b>${esc(r.title)}</b>${r.text ? `<span>${esc(r.text)}</span>` : ""}${r.hedge ? `<span class="inv-hedge"><b>Hedge:</b> ${esc(r.hedge)}</span>${hedgeable(r) ? find({ risk: i }) : ""}` : ""}</li>`).join("")}</ol>` : "";
+  const changes = R.changes?.length ? `<h4>Suggested changes</h4><p class="sub">Accept one and it goes on your plan; the next review checks it happened.</p><div class="inv-next">${SEARCH}<div><b>Next: find what to buy</b><span>Tap <b>Find candidates</b> on a change or a hedge. The Goldman-style analyst screens for stocks or funds that make that change without adding to the risks above, and links its answer back here.</span></div></div><ul class="inv-changes">${R.changes.map((c) => { const p = plan.find((y) => y.id === `${x.id}:${c.id}`);
+    return `<li><div><b>${esc(c.title)}</b>${c.detail ? `<span class="sub">${esc(c.detail)}</span>` : ""}</div><div class="inv-planb">${p ?`<span class="inv-chip ${p.status === "later" ? "" : "ok"}">${p.status === "later" ? "Not now" : p.status === "done" ? "Done" : p.status === "dropped" ? "Dropped" : "On the plan"}</span>${p.status === "later" ? ` <button class="fm-link" data-iact="planset" data-k="${esc(p.id)}" data-v="accepted">Accept</button>` : ""}`
+      : `<button class="fm-btn sm" data-iact="plan" data-k="${esc(x.id)}" data-c="${esc(c.id)}" data-v="accepted">Accept</button><button class="fm-link" data-iact="plan" data-k="${esc(x.id)}" data-c="${esc(c.id)}" data-v="later">Not now</button>`}</div>${find({ change: c.id })}</li>`; }).join("")}</ul>` : "";
   const sources = R.sources?.length ? `<details class="inv-how"${compact ? "" : " open"}><summary>Sources (${R.sources.length})</summary><ul>${R.sources.map((s) => `<li>${esc(s.what)}: ${/^https?:\/\//.test(s.url || "") ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.source)}</a>` : esc(s.source)}${s.asOf ? ` · ${esc(s.asOf)}` : ""}</li>`).join("")}</ul></details>` : "";
   const flags = R.flags?.length ? `<p class="inv-note">${R.flags.map(esc).join(" · ")}</p>` : "";
   const top = `${meta}${fromLine(x, D)}<h3 class="fm-name sm">${esc(R.headline || K.title)} ${verdict}</h3>${R.summary ? `<p class="inv-sum">${esc(R.summary)}</p>` : ""}
@@ -173,6 +178,7 @@ export function researchHTML(D, C, F, today) {
     return `<div class="inv-card"><span class="fm-kicker">${esc(K.who)}</span><b>${esc(K.title)}</b><p class="sub">${esc(K.what)}</p>
       ${last?.status === "pending" ? pendingLine(last, today) : ""}${last?.status === "failed" ? failedLine(last) : ""}
       ${lastR ? `<p class="sub">Last: <button class="fm-link" data-iact="open" data-k="${esc(lastR.id)}">${fmtD(lastR.draftedAt)}${lastR.subject ? ` · ${esc(lastR.subject)}` : ""}</button>${K.every && days((lastR.draftedAt || today).slice(0, 10), today) > K.every ? ` · <span class="down">due</span>` : ""}</p>` : ""}
+      ${k === "screen" ? fromReview(D, scope) : ""}
       <div class="inv-run">${subj}<button class="fm-btn sm" data-iact="run" data-k="${k}">Run</button></div></div>`;
   };
   const groups = GROUPS.map(([g, label]) => `<div class="fm-tile s4"><span class="fm-kicker">${esc(label)}</span><div class="inv-cards">${Object.keys(KINDS).filter((k) => KINDS[k].group === g).map(card).join("")}</div></div>`).join("");
@@ -180,6 +186,14 @@ export function researchHTML(D, C, F, today) {
   const list = `<div class="fm-tile s4"><h3 class="fm-name sm">Recent research</h3>${recent.length ? `<ul class="inv-recent">${recent.map((x) => `<li><button class="fm-link" data-iact="open" data-k="${esc(x.id)}">${esc(KINDS[x.kind]?.title || x.kind)}${x.subject ? ` · ${esc(x.subject)}` : ""}</button>
       <span class="sub">${esc(SCOPE_LABEL[x.scope] || "")} · ${fmtD(x.draftedAt || x.requestedAt)}${x.status === "pending" ? " · drafting…" : x.status === "failed" ? " · failed" : ""}</span>${x.result?.headline ? `<span>${esc(x.result.headline)}</span>` : ""}</li>`).join("")}</ul>` : `<p class="sub"><i>Nothing run yet. Each report is saved here, with its sources.</i></p>`}</div>`;
   return `${bar}<div class="fm-bento">${profile}${whatIfHTML(C, V, F)}${groups}${list}${dl}</div>`;
+}
+
+// On the Find candidates card: start from the latest risk review of this scope (or of everything).
+function fromReview(D, scope) {
+  const r = latest(D, "risk", scope, true) || latest(D, "risk", "all", true), R = r?.result;
+  if (!R) return "";
+  const rows = [...(R.changes || []).map((c) => findBtn(D, r, { change: c.id }, c.title)), ...(R.risks || []).map((k, i) => (hedgeable(k) ? findBtn(D, r, { risk: i }, `Hedge: ${k.title}`) : "")).filter(Boolean)];
+  return rows.length ? `<div class="inv-fromrev"><span class="fm-kicker">From your risk review of ${fmtD(r.draftedAt)}${r.scope !== scope ? ` (${esc(SCOPE_LABEL[r.scope])})` : ""}</span>${rows.join("")}<span class="sub">Or describe what you want below.</span></div>` : "";
 }
 
 /* ── What-if: code only, instant ── */
